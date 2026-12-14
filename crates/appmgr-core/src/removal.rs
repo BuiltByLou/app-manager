@@ -168,16 +168,9 @@ fn push_unique(list: &mut Vec<String>, name: &str) {
 /// list, never through a shell, and every value is checked first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemovalCommand {
-    Apt {
-        package: String,
-    },
-    Flatpak {
-        id: String,
-        user: bool,
-    },
-    AppImage {
-        path: String,
-    },
+    Apt { package: String },
+    Flatpak { id: String, user: bool },
+    AppImage { path: String },
 }
 
 impl RemovalCommand {
@@ -432,7 +425,11 @@ Remv libpeas-1.0-0 [1.36.0-3build4]
     fn reads_orphans_that_are_left_alone() {
         let simulation = parse_apt_simulation(FIREFOX);
         assert!(simulation.kept_orphans.contains(&"eog".to_owned()));
-        assert!(simulation.kept_orphans.contains(&"libpeas-common".to_owned()));
+        assert!(
+            simulation
+                .kept_orphans
+                .contains(&"libpeas-common".to_owned())
+        );
         assert_eq!(simulation.kept_orphans.len(), 7);
     }
 
@@ -465,7 +462,9 @@ Remv libpeas-1.0-0 [1.36.0-3build4]
 
     #[test]
     fn plan_keeps_only_the_extra_packages() {
-        let plan = plan_for(&app("Firefox", "firefox", Origin::Apt), |_| FIREFOX.to_owned());
+        let plan = plan_for(&app("Firefox", "firefox", Origin::Apt), |_| {
+            FIREFOX.to_owned()
+        });
         assert_eq!(plan.origin, Origin::Apt);
         assert_eq!(plan.target, "firefox");
         assert!(plan.extra_packages.is_empty());
@@ -475,19 +474,17 @@ Remv libpeas-1.0-0 [1.36.0-3build4]
 
     #[test]
     fn plan_lists_dependents_as_extra_packages() {
-        let plan = plan_for(
-            &app("Eye of GNOME", "libpeas-1.0-0", Origin::Apt),
-            |_| LIBPEAS.to_owned(),
-        );
+        let plan = plan_for(&app("Eye of GNOME", "libpeas-1.0-0", Origin::Apt), |_| {
+            LIBPEAS.to_owned()
+        });
         assert_eq!(plan.extra_packages, vec!["eog", "gir1.2-peas-1.0"]);
     }
 
     #[test]
     fn flatpak_plan_has_no_apt_work() {
-        let plan = plan_for(
-            &app("Day", "com.github.day", Origin::Flatpak),
-            |_| panic!("apt must not run for Flatpak"),
-        );
+        let plan = plan_for(&app("Day", "com.github.day", Origin::Flatpak), |_| {
+            panic!("apt must not run for Flatpak")
+        });
         assert_eq!(plan.origin, Origin::Flatpak);
         assert_eq!(plan.target, "com.github.day");
         assert!(plan.error.is_none());

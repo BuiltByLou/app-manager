@@ -86,11 +86,14 @@ mod tests {
 
     fn app(name: &str, kind: InstallKind, origin: Origin) -> App {
         App {
-            id: format!("{}:{name}", match origin {
-                Origin::Apt => "apt",
-                Origin::Flatpak => "flatpak",
-                Origin::AppImage => "appimage",
-            }),
+            id: format!(
+                "{}:{name}",
+                match origin {
+                    Origin::Apt => "apt",
+                    Origin::Flatpak => "flatpak",
+                    Origin::AppImage => "appimage",
+                }
+            ),
             name: name.to_owned(),
             version: Some("1.0".to_owned()),
             icon: None,
@@ -114,7 +117,9 @@ mod tests {
     }
 
     fn names<'a>(apps: &'a [App], rows: &[usize]) -> Vec<&'a str> {
-        rows.iter().map(|&index| apps[index].name.as_str()).collect()
+        rows.iter()
+            .map(|&index| apps[index].name.as_str())
+            .collect()
     }
 
     fn none_managed(_: &App) -> bool {
@@ -208,7 +213,16 @@ mod tests {
     #[test]
     fn no_match_means_empty() {
         let apps = sample();
-        assert!(visible_rows(&apps, "firefox", Some(InstallKind::User), None, none_managed).is_empty());
+        assert!(
+            visible_rows(
+                &apps,
+                "firefox",
+                Some(InstallKind::User),
+                None,
+                none_managed
+            )
+            .is_empty()
+        );
     }
 
     #[test]

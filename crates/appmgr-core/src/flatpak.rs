@@ -118,7 +118,8 @@ org.gnome.Builder	Builder	46.1	flathub	system	1.4?GB
 
     #[test]
     fn keeps_only_network_remotes() {
-        let remotes = "flathub\thttps://dl.flathub.org/repo/\nlocal-mirror\tfile:///srv/flatpak\nempty\t\n";
+        let remotes =
+            "flathub\thttps://dl.flathub.org/repo/\nlocal-mirror\tfile:///srv/flatpak\nempty\t\n";
         let names = parse_remote_names(remotes);
         assert!(names.contains("flathub"));
         assert!(!names.contains("local-mirror"));

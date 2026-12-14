@@ -8,14 +8,14 @@ use cosmic::widget::{self, button, container, scrollable, text};
 use cosmic::{Application, Element};
 
 use appmgr_core::appimage::{LocalAppImageInstall, commit_local_appimage, inspect_local_appimage};
-use appmgr_core::inventory::{App as InstalledApp, InstallKind, Origin, build_inventory};
-use appmgr_core::leftovers::{Leftover, append_history, find_leftovers, trash_paths};
-use appmgr_core::github::{Asset, AssetKind, Repo, Release, fetch_latest, installable_assets};
-use appmgr_core::real::RealProbe;
+use appmgr_core::github::{Asset, AssetKind, Release, Repo, fetch_latest, installable_assets};
 use appmgr_core::install::{
     appimage_integration_paths, cache_dir, deb_package_name, download, install_appimage,
     install_deb, install_flatpak, stable_appimage_path,
 };
+use appmgr_core::inventory::{App as InstalledApp, InstallKind, Origin, build_inventory};
+use appmgr_core::leftovers::{Leftover, append_history, find_leftovers, trash_paths};
+use appmgr_core::real::RealProbe;
 use appmgr_core::registry::{ManagedApp, Registry};
 use appmgr_core::removal::{
     RemovalPlan, authorize, is_authorized, keep_sudo_alive, plan_for, removal_command, run_removal,
@@ -381,7 +381,10 @@ impl Application for AppManager {
                     return Task::none();
                 };
                 if self.confirm_removals {
-                    self.dialog = Some(Dialog::QuickConfirm { app, dont_ask: false });
+                    self.dialog = Some(Dialog::QuickConfirm {
+                        app,
+                        dont_ask: false,
+                    });
                     Task::none()
                 } else {
                     self.begin_quick_check(app)
@@ -454,13 +457,7 @@ impl Application for AppManager {
                 self.authorized = authorized;
                 if authorized {
                     self.start_keepalive();
-                    if matches!(
-                        self.dialog,
-                        Some(Dialog::Auth {
-                            pending: None,
-                            ..
-                        })
-                    ) {
+                    if matches!(self.dialog, Some(Dialog::Auth { pending: None, .. })) {
                         self.dialog = None;
                     }
                 } else if self.dialog.is_none() {
@@ -480,7 +477,10 @@ impl Application for AppManager {
                 Task::none()
             }
             Message::SubmitPassword => {
-                if let Some(Dialog::Auth { checking, error, .. }) = &mut self.dialog {
+                if let Some(Dialog::Auth {
+                    checking, error, ..
+                }) = &mut self.dialog
+                {
                     *checking = true;
                     *error = None;
                 } else {
@@ -516,7 +516,8 @@ impl Application for AppManager {
                 Err(error) => {
                     eprintln!("appmgr: administrator authorization failed: {error}");
                     if let Some(Dialog::Auth {
-                        checking, error: shown,
+                        checking,
+                        error: shown,
                         ..
                     }) = &mut self.dialog
                     {
@@ -678,10 +679,9 @@ impl Application for AppManager {
                 }
                 Ok(Some(path)) => {
                     self.maint_status = fl!("maint-local-reading");
-                    Task::perform(
-                        async move { inspect_local_appimage(&path) },
-                        |result| cosmic::Action::App(Message::LocalAppImageInspected(result)),
-                    )
+                    Task::perform(async move { inspect_local_appimage(&path) }, |result| {
+                        cosmic::Action::App(Message::LocalAppImageInspected(result))
+                    })
                 }
                 Err(error) => {
                     self.maint_working = false;
@@ -1157,10 +1157,9 @@ impl AppManager {
     fn start_local_commit(&mut self, plan: LocalAppImageInstall) -> Task<Message> {
         self.maint_working = true;
         self.maint_status = fl!("maint-local-installing", name = plan.name.clone());
-        Task::perform(
-            async move { commit_local_appimage(plan) },
-            |result| cosmic::Action::App(Message::LocalAppImageInstalled(result)),
-        )
+        Task::perform(async move { commit_local_appimage(plan) }, |result| {
+            cosmic::Action::App(Message::LocalAppImageInstalled(result))
+        })
     }
 
     fn start_keepalive(&mut self) {
@@ -1272,9 +1271,13 @@ impl AppManager {
         let active = self.source_filter == tag;
         let next = if active { None } else { tag };
         if active {
-            button::suggested(label).on_press(Message::SetSourceFilter(next)).into()
+            button::suggested(label)
+                .on_press(Message::SetSourceFilter(next))
+                .into()
         } else {
-            button::text(label).on_press(Message::SetSourceFilter(next)).into()
+            button::text(label)
+                .on_press(Message::SetSourceFilter(next))
+                .into()
         }
     }
 
@@ -1391,10 +1394,7 @@ impl AppManager {
                         .on_input(Message::PasswordChanged)
                         .on_submit(|_| Message::SubmitPassword)
                         .into();
-                window = window
-                    .title(fl!("auth-title"))
-                    .body(body)
-                    .control(input);
+                window = window.title(fl!("auth-title")).body(body).control(input);
                 if let Some(error) = error {
                     window = window.control(text::caption(error.clone()));
                 }
@@ -1412,21 +1412,18 @@ impl AppManager {
                 }
             }
             Dialog::QuickConfirm { app, dont_ask } => {
-                let dont_ask: Element<'_, Message> =
-                    widget::checkbox(*dont_ask)
-                        .label(fl!("remove-dont-ask"))
-                        .on_toggle(Message::ToggleDontAsk)
-                        .into();
+                let dont_ask: Element<'_, Message> = widget::checkbox(*dont_ask)
+                    .label(fl!("remove-dont-ask"))
+                    .on_toggle(Message::ToggleDontAsk)
+                    .into();
                 window = window
                     .body(fl!("remove-quick-body", name = app.name.clone()))
                     .control(dont_ask)
                     .primary_action(
-                        button::destructive(fl!("remove-confirm"))
-                            .on_press(Message::ConfirmQuick),
+                        button::destructive(fl!("remove-confirm")).on_press(Message::ConfirmQuick),
                     )
                     .secondary_action(
-                        button::standard(fl!("remove-cancel"))
-                            .on_press(Message::CancelDialog),
+                        button::standard(fl!("remove-cancel")).on_press(Message::CancelDialog),
                     );
             }
             Dialog::QuickCheck { .. } => {
@@ -1541,8 +1538,7 @@ impl AppManager {
                         .on_press(Message::ConfirmLocalAppImage),
                     )
                     .secondary_action(
-                        button::standard(fl!("maint-local-cancel"))
-                            .on_press(Message::CancelDialog),
+                        button::standard(fl!("maint-local-cancel")).on_press(Message::CancelDialog),
                     );
             }
         }
@@ -1560,14 +1556,22 @@ impl AppManager {
         } else {
             button::standard(fl!("maint-load")).on_press(Message::LoadRepo)
         };
-        content = content.push(widget::row![url_input, load].spacing(12).align_y(Alignment::Center));
+        content = content.push(
+            widget::row![url_input, load]
+                .spacing(12)
+                .align_y(Alignment::Center),
+        );
 
         if !self.maint_status.is_empty() {
             content = content.push(text::body(self.maint_status.clone()));
         }
 
         if let Some(release) = &self.maint_release {
-            content = content.push(text::title3(format!("{} {}", fl!("maint-release"), release.tag)));
+            content = content.push(text::title3(format!(
+                "{} {}",
+                fl!("maint-release"),
+                release.tag
+            )));
             // Derive a display name from the repo URL.
             let name = self
                 .maint_url
@@ -1612,8 +1616,7 @@ impl AppManager {
         let local_button = if self.maint_working {
             button::standard(fl!("maint-local-choose"))
         } else {
-            button::standard(fl!("maint-local-choose"))
-                .on_press(Message::ChooseLocalAppImage)
+            button::standard(fl!("maint-local-choose")).on_press(Message::ChooseLocalAppImage)
         };
         let local = widget::column![
             text::title3(fl!("maint-local-title")),
@@ -1682,11 +1685,13 @@ impl AppManager {
         // it is never buried at the bottom of the pane.
         if let Some(check) = self.updates.get(&app.id)
             && check.asset.is_some()
-            && is_newer(app.version.as_deref(), check.latest.as_deref().unwrap_or(""))
+            && is_newer(
+                app.version.as_deref(),
+                check.latest.as_deref().unwrap_or(""),
+            )
         {
-            content = content.push(
-                button::suggested(fl!("update-apply")).on_press(Message::ApplyUpdate(index)),
-            );
+            content = content
+                .push(button::suggested(fl!("update-apply")).on_press(Message::ApplyUpdate(index)));
         }
 
         // A hub app is updated by apt or Flathub, so it has nothing to link.
@@ -1698,12 +1703,9 @@ impl AppManager {
                 content = content.push(text::caption(fl!("source-hub-note")));
             }
             (SourceTag::GitHub, Some(managed)) => {
-                source_actions = source_actions.push(
-                    button::link(managed.repo.clone()).on_press(Message::OpenUrl(format!(
-                        "https://github.com/{}",
-                        managed.repo
-                    ))),
-                );
+                source_actions = source_actions.push(button::link(managed.repo.clone()).on_press(
+                    Message::OpenUrl(format!("https://github.com/{}", managed.repo)),
+                ));
                 source_actions = source_actions
                     .push(button::text(fl!("source-edit")).on_press(Message::LinkSource(index)));
                 if self.is_checking(&app.id) {
@@ -1715,11 +1717,11 @@ impl AppManager {
                 content = content.push(source_actions);
             }
             _ => {
-                content = content
-                    .push(text::caption(fl!("source-local-note")));
+                content = content.push(text::caption(fl!("source-local-note")));
                 content = content.push(
-                    widget::row![button::standard(fl!("source-link"))
-                        .on_press(Message::LinkSource(index))]
+                    widget::row![
+                        button::standard(fl!("source-link")).on_press(Message::LinkSource(index))
+                    ]
                     .spacing(8),
                 );
             }
@@ -1746,8 +1748,9 @@ impl AppManager {
             ]
             .spacing(6)
         } else {
-            widget::column![button::destructive(fl!("remove"))
-                .on_press(Message::StartDetailedRemoval(index))]
+            widget::column![
+                button::destructive(fl!("remove")).on_press(Message::StartDetailedRemoval(index))
+            ]
         };
         content = content.push(remove);
         content = content.push(
@@ -1783,8 +1786,11 @@ fn plan_dialog<'a>(
             .primary_action(button::standard(fl!("remove-close")).on_press(Message::CancelDialog));
     }
 
-    let mut details = widget::column![text::caption(fl!("remove-package")), text::body(plan.target.clone())]
-        .spacing(4);
+    let mut details = widget::column![
+        text::caption(fl!("remove-package")),
+        text::body(plan.target.clone())
+    ]
+    .spacing(4);
     if !plan.extra_packages.is_empty() {
         details = details.push(text::caption(fl!("remove-extra")));
         for package in &plan.extra_packages {
@@ -1872,8 +1878,7 @@ fn remove_app(app: InstalledApp) -> Task<Message> {
             let thread_app = app.clone();
             std::thread::spawn(move || {
                 let result = run_removal(&thread_app).map(|()| {
-                    let home =
-                        std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default());
+                    let home = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default());
                     append_history(
                         &home,
                         &thread_app.name,
@@ -1982,11 +1987,7 @@ struct RowView<'a> {
     update_latest: Option<&'a str>,
 }
 
-fn app_row<'a>(
-    app: &'a InstalledApp,
-    view: RowView<'a>,
-    index: usize,
-) -> Element<'a, Message> {
+fn app_row<'a>(app: &'a InstalledApp, view: RowView<'a>, index: usize) -> Element<'a, Message> {
     let RowView {
         subtitle,
         kind_tag,
@@ -2075,7 +2076,9 @@ fn menu_popup<'a>(app: &'a InstalledApp, index: usize) -> Element<'a, Message> {
         .on_press(Message::OpenDetails(index))
         .into();
 
-    let mut menu = widget::column![details].spacing(4).width(Length::Fixed(220.0));
+    let mut menu = widget::column![details]
+        .spacing(4)
+        .width(Length::Fixed(220.0));
     if app.protected {
         menu = menu.push(text::caption(fl!("remove-blocked")));
     } else {
@@ -2173,13 +2176,11 @@ fn home_dir() -> std::path::PathBuf {
 
 async fn choose_appimage() -> Result<Option<PathBuf>, String> {
     use cosmic::dialog::file_chooser::{self, FileFilter, open};
-    let dialog = open::Dialog::new()
-        .title(fl!("maint-local-choose"))
-        .filter(
-            FileFilter::new(&fl!("maint-local-filter"))
-                .glob("*.AppImage")
-                .glob("*.appimage"),
-        );
+    let dialog = open::Dialog::new().title(fl!("maint-local-choose")).filter(
+        FileFilter::new(&fl!("maint-local-filter"))
+            .glob("*.AppImage")
+            .glob("*.appimage"),
+    );
     match dialog.open_file().await {
         Ok(response) => response
             .url()
@@ -2206,8 +2207,8 @@ fn check_updates(entries: Vec<(String, ManagedApp)>) -> Task<Message> {
 }
 
 fn check_entry(managed: &ManagedApp) -> UpdateCheck {
-    let installed = (!managed.installed_version.is_empty())
-        .then_some(managed.installed_version.as_str());
+    let installed =
+        (!managed.installed_version.is_empty()).then_some(managed.installed_version.as_str());
     let Some(kind) = AssetKind::parse(&managed.format) else {
         return UpdateCheck::failed(installed, "unknown install format".to_owned());
     };
@@ -2390,10 +2391,6 @@ fn apply_update(
         old_id: app.id.clone(),
         new_id,
         latest: latest.to_owned(),
-        message: format!(
-            "Updated {} to {}{note}",
-            app.name,
-            version::display(latest)
-        ),
+        message: format!("Updated {} to {}{note}", app.name, version::display(latest)),
     })
 }

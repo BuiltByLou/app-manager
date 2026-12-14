@@ -192,8 +192,7 @@ fn detect_arch() -> String {
 }
 
 const KNOWN_ARCHES: &[&str] = &[
-    "amd64", "arm64", "armhf", "i386", "riscv64", "ppc64el", "s390x",
-    "x86_64", "aarch64", "armv7",
+    "amd64", "arm64", "armhf", "i386", "riscv64", "ppc64el", "s390x", "x86_64", "aarch64", "armv7",
 ];
 
 /// Whether a token found in an asset name is the architecture we run on.

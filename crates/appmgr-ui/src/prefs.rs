@@ -50,7 +50,11 @@ impl Preferences {
         }
         let text = format!(
             "confirm-removals = {}\n",
-            if self.confirm_removals { "true" } else { "false" }
+            if self.confirm_removals {
+                "true"
+            } else {
+                "false"
+            }
         );
         std::fs::write(path, text)
     }
@@ -58,9 +62,13 @@ impl Preferences {
 
 fn path() -> PathBuf {
     if let Some(config) = std::env::var_os("XDG_CONFIG_HOME") {
-        return PathBuf::from(config).join("app-manager").join("preferences");
+        return PathBuf::from(config)
+            .join("app-manager")
+            .join("preferences");
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
     home.join(".config").join("app-manager").join("preferences")
 }
 
@@ -94,7 +102,11 @@ mod tests {
     fn ignores_unknown_lines() {
         let path = temp("unknown").join("preferences");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, "# comment\nsomething = yes\nconfirm-removals = false\n").unwrap();
+        std::fs::write(
+            &path,
+            "# comment\nsomething = yes\nconfirm-removals = false\n",
+        )
+        .unwrap();
         assert!(!Preferences::load_from(&path).confirm_removals);
     }
 }

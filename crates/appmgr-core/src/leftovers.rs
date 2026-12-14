@@ -139,7 +139,10 @@ fn push_needle(needles: &mut Vec<String>, value: &str) {
     if !needles.contains(&needle) {
         needles.push(needle.clone());
     }
-    let slug: String = needle.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
+    let slug: String = needle
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '-' })
+        .collect();
     let slug = slug.trim_matches('-').to_owned();
     if !slug.is_empty() && slug != needle && !needles.contains(&slug) {
         needles.push(slug);
@@ -242,7 +245,10 @@ pub fn trash_paths(paths: &[String]) -> Result<(), String> {
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         if stderr.is_empty() {
-            Err(format!("gio trash exited with {}", output.status.code().unwrap_or(-1)))
+            Err(format!(
+                "gio trash exited with {}",
+                output.status.code().unwrap_or(-1)
+            ))
         } else {
             Err(stderr)
         }
@@ -291,7 +297,8 @@ mod tests {
     }
 
     fn temp_home(name: &str) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!("appmgr-leftovers-{name}-{}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("appmgr-leftovers-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
         path
@@ -340,14 +347,22 @@ mod tests {
             "Exec=/home/ed/Applications/mytool.AppImage\n",
         )
         .unwrap();
-        let icons_dir = home.join(".local/share/icons").join("hicolor").join("48x48").join("apps");
+        let icons_dir = home
+            .join(".local/share/icons")
+            .join("hicolor")
+            .join("48x48")
+            .join("apps");
         fs::create_dir_all(&icons_dir).unwrap();
         fs::write(icons_dir.join("mytool.png"), b"").unwrap();
 
         let mut a = app("Tool", "", Origin::AppImage);
         a.id = "appimage:/home/ed/Applications/mytool.AppImage".to_owned();
         let leftovers = find_leftovers(&a, &home);
-        assert!(leftovers.iter().any(|l| l.kind == LeftoverKind::DesktopEntry));
+        assert!(
+            leftovers
+                .iter()
+                .any(|l| l.kind == LeftoverKind::DesktopEntry)
+        );
         assert!(leftovers.iter().any(|l| l.kind == LeftoverKind::Icon));
     }
 
@@ -385,7 +400,9 @@ mod tests {
         a.id = format!("appimage:{image}");
         let leftovers = find_leftovers(&a, &home);
         assert!(
-            leftovers.iter().any(|l| l.kind == LeftoverKind::DesktopEntry),
+            leftovers
+                .iter()
+                .any(|l| l.kind == LeftoverKind::DesktopEntry),
             "desktop entry not found: {leftovers:?}"
         );
         assert!(
@@ -402,6 +419,10 @@ mod tests {
         fs::write(units.join("firefox.service"), "[Unit]\n").unwrap();
 
         let leftovers = find_leftovers(&app("Firefox", "firefox", Origin::Apt), &home);
-        assert!(leftovers.iter().any(|l| l.kind == LeftoverKind::SystemdUnit));
+        assert!(
+            leftovers
+                .iter()
+                .any(|l| l.kind == LeftoverKind::SystemdUnit)
+        );
     }
 }

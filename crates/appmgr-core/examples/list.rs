@@ -1,7 +1,7 @@
 //! Utilitário de inspeção: `cargo run --example list`
 //! Mostra o inventário tal como a interface o vai receber.
 
-use appmgr_core::inventory::{build_inventory, InstallKind, Origin};
+use appmgr_core::inventory::{InstallKind, Origin, build_inventory};
 use appmgr_core::real::RealProbe;
 
 fn main() {
@@ -33,10 +33,7 @@ fn main() {
         );
     }
 
-    let user = apps
-        .iter()
-        .filter(|a| a.kind == InstallKind::User)
-        .count();
+    let user = apps.iter().filter(|a| a.kind == InstallKind::User).count();
     println!(
         "\n{} apps ({} do utilizador, {} do sistema) em {:?}",
         apps.len(),

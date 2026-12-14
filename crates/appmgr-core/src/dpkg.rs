@@ -94,7 +94,6 @@ pub fn parse_relations(text: &str) -> HashSet<String> {
         .collect()
 }
 
-
 /// Reads the packages whose installed version comes from a remote repository,
 /// as reported by `apt-cache policy`.
 ///

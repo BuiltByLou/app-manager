@@ -330,7 +330,10 @@ mod tests {
                 desktop("GIMP", "/usr/bin/gimp %U"),
                 desktop("Terminal", "/usr/bin/gnome-terminal"),
                 desktop("Software", "/usr/bin/gnome-software"),
-                desktop("LocalSend", "/usr/bin/flatpak run org.localsend.localsend_app"),
+                desktop(
+                    "LocalSend",
+                    "/usr/bin/flatpak run org.localsend.localsend_app",
+                ),
                 desktop("Tool", "/home/ed/Applications/tool.AppImage"),
             ],
             packages: vec![
@@ -349,8 +352,14 @@ mod tests {
             owners: HashMap::from([
                 ("/usr/lib/firefox/firefox".to_owned(), "firefox".to_owned()),
                 ("/usr/bin/gimp".to_owned(), "gimp".to_owned()),
-                ("/usr/bin/gnome-terminal".to_owned(), "gnome-terminal".to_owned()),
-                ("/usr/bin/gnome-software".to_owned(), "gnome-software".to_owned()),
+                (
+                    "/usr/bin/gnome-terminal".to_owned(),
+                    "gnome-terminal".to_owned(),
+                ),
+                (
+                    "/usr/bin/gnome-software".to_owned(),
+                    "gnome-software".to_owned(),
+                ),
             ]),
             remote: HashSet::from([
                 "firefox".to_owned(),
@@ -508,7 +517,9 @@ mod tests {
         system
             .owners
             .insert("/usr/bin/vim".to_owned(), "vim".to_owned());
-        system.packages.push(package("vim", "9.1.0", "optional", false));
+        system
+            .packages
+            .push(package("vim", "9.1.0", "optional", false));
         system.manual.insert("vim".to_owned());
 
         let apps = build_inventory(&system);
@@ -527,10 +538,9 @@ mod tests {
     #[test]
     fn treats_desktop_meta_packages_as_system_even_when_manual() {
         let mut system = fake();
-        system.desktops.push(desktop(
-            "COSMIC Terminal",
-            "/usr/bin/cosmic-term",
-        ));
+        system
+            .desktops
+            .push(desktop("COSMIC Terminal", "/usr/bin/cosmic-term"));
         system
             .owners
             .insert("/usr/bin/cosmic-term".to_owned(), "cosmic-term".to_owned());

@@ -233,7 +233,10 @@ mod tests {
 
     #[test]
     fn does_not_mistake_an_architecture_for_a_version() {
-        assert_eq!(version_from_filename(Path::new("app-x86_64.AppImage")), None);
+        assert_eq!(
+            version_from_filename(Path::new("app-x86_64.AppImage")),
+            None
+        );
         assert_eq!(version_from_filename(Path::new("app-64.AppImage")), None);
     }
 

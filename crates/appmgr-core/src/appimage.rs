@@ -284,10 +284,7 @@ pub fn inspect_local_appimage(source: &Path) -> Result<LocalAppImageInstall, Str
     inspect_local_appimage_in(source, &home_dir())
 }
 
-fn inspect_local_appimage_in(
-    source: &Path,
-    home: &Path,
-) -> Result<LocalAppImageInstall, String> {
+fn inspect_local_appimage_in(source: &Path, home: &Path) -> Result<LocalAppImageInstall, String> {
     let cache = home.join(".cache/app-manager/downloads");
     let mut plan = prepare_appimage_in(source, &cache)?;
     plan.target = stable_local_target(home, &plan.name);
@@ -313,10 +310,7 @@ fn inspect_appimage_into_in(
     Ok(plan)
 }
 
-fn prepare_appimage_in(
-    source: &Path,
-    cache: &Path,
-) -> Result<LocalAppImageInstall, String> {
+fn prepare_appimage_in(source: &Path, cache: &Path) -> Result<LocalAppImageInstall, String> {
     let metadata = std::fs::metadata(source)
         .map_err(|error| format!("could not read {}: {error}", source.display()))?;
     if !metadata.is_file() {
@@ -346,8 +340,14 @@ fn prepare_appimage_in(
     std::fs::copy(source, &staged_image)
         .map_err(|error| format!("could not copy {}: {error}", source.display()))?;
     use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&staged_image, std::fs::Permissions::from_mode(0o755))
-        .map_err(|error| format!("could not make {} executable: {error}", staged_image.display()))?;
+    std::fs::set_permissions(&staged_image, std::fs::Permissions::from_mode(0o755)).map_err(
+        |error| {
+            format!(
+                "could not make {} executable: {error}",
+                staged_image.display()
+            )
+        },
+    )?;
 
     let output = run_appimage_extract(&staged_image, &dir)
         .map_err(|error| format!("could not run {}: {error}", staged_image.display()))?;
@@ -355,10 +355,7 @@ fn prepare_appimage_in(
         let stderr = String::from_utf8_lossy(&output.stderr);
         let last = stderr.lines().rev().find(|line| !line.trim().is_empty());
         let detail = last.map(str::trim).unwrap_or("no error output");
-        return Err(format!(
-            "could not extract {}: {detail}",
-            source.display()
-        ));
+        return Err(format!("could not extract {}: {detail}", source.display()));
     }
 
     let root = dir.join("squashfs-root");
@@ -382,7 +379,8 @@ fn prepare_appimage_in(
         desktop.name = stem;
     }
     let name = desktop.name.clone();
-    let icon_source = find_bundled_icon(&root, &desktop).filter(|path| icon_extension(path).is_some());
+    let icon_source =
+        find_bundled_icon(&root, &desktop).filter(|path| icon_extension(path).is_some());
 
     Ok(LocalAppImageInstall {
         name,
@@ -428,8 +426,12 @@ fn commit_local_appimage_in(plan: &LocalAppImageInstall, home: &Path) -> Result<
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o755))
             .map_err(|error| format!("could not make the AppImage executable: {error}"))?;
-        std::fs::rename(&part, target)
-            .map_err(|error| format!("could not move the AppImage into {}: {error}", target.display()))?;
+        std::fs::rename(&part, target).map_err(|error| {
+            format!(
+                "could not move the AppImage into {}: {error}",
+                target.display()
+            )
+        })?;
         Ok(())
     })();
     if let Err(error) = install {
@@ -464,7 +466,10 @@ fn commit_local_appimage_in(plan: &LocalAppImageInstall, home: &Path) -> Result<
         std::fs::write(&tmp, content)
             .map_err(|error| format!("could not write {}: {error}", tmp.display()))?;
         std::fs::rename(&tmp, &desktop_path).map_err(|error| {
-            format!("could not move the desktop entry to {}: {error}", desktop_path.display())
+            format!(
+                "could not move the desktop entry to {}: {error}",
+                desktop_path.display()
+            )
         })?;
         Ok(())
     })();
@@ -498,19 +503,16 @@ fn canonical_target_path(target: &Path) -> PathBuf {
 fn desktop_icon_name(icon: Option<&str>) -> Option<&str> {
     let icon = icon?.trim();
     if icon.is_empty()
-        || !icon
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-'))
+        || !icon.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-')
+        })
     {
         return None;
     }
     Some(icon)
 }
 
-fn run_appimage_extract(
-    image: &Path,
-    dir: &Path,
-) -> std::io::Result<std::process::Output> {
+fn run_appimage_extract(image: &Path, dir: &Path) -> std::io::Result<std::process::Output> {
     // On Linux, a concurrent fork in another thread can briefly inherit the
     // write descriptor of a freshly copied script and make exec return
     // ETXTBSY. Retry that transient error instead of failing the inspection.
@@ -585,7 +587,10 @@ fn find_bundled_desktop(root: &Path) -> Option<PathBuf> {
             continue;
         };
         let score = u8::from(!text.contains("X-AppImage-")) * 2 + u8::from(desktop.no_display);
-        if best.as_ref().is_none_or(|(best_score, _)| score < *best_score) {
+        if best
+            .as_ref()
+            .is_none_or(|(best_score, _)| score < *best_score)
+        {
             best = Some((score, path));
         }
     }
@@ -855,9 +860,7 @@ mod preparation_tests {
     }
 
     fn desktop(name: &str, extra: &str) -> String {
-        format!(
-            "[Desktop Entry]\nType=Application\nName={name}\nExec=/tmp/AppRun\n{extra}"
-        )
+        format!("[Desktop Entry]\nType=Application\nName={name}\nExec=/tmp/AppRun\n{extra}")
     }
 
     #[test]
@@ -868,10 +871,7 @@ mod preparation_tests {
         fs::write(root.join("root.desktop"), desktop("Root", "")).unwrap();
         fs::write(usr.join("usr.desktop"), desktop("Usr", "")).unwrap();
 
-        assert_eq!(
-            find_bundled_desktop(&root),
-            Some(root.join("root.desktop"))
-        );
+        assert_eq!(find_bundled_desktop(&root), Some(root.join("root.desktop")));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -882,10 +882,7 @@ mod preparation_tests {
         fs::create_dir_all(&usr).unwrap();
         fs::write(usr.join("usr.desktop"), desktop("Usr", "")).unwrap();
 
-        assert_eq!(
-            find_bundled_desktop(&root),
-            Some(usr.join("usr.desktop"))
-        );
+        assert_eq!(find_bundled_desktop(&root), Some(usr.join("usr.desktop")));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -898,29 +895,23 @@ mod preparation_tests {
             desktop("Tagged", "X-AppImage-Version=1.2.3\n"),
         )
         .unwrap();
-        assert_eq!(
-            find_bundled_desktop(&root),
-            Some(root.join("b.desktop"))
-        );
+        assert_eq!(find_bundled_desktop(&root), Some(root.join("b.desktop")));
 
         fs::remove_file(root.join("b.desktop")).unwrap();
         fs::write(root.join("b.desktop"), desktop("Visible", "")).unwrap();
-        assert_eq!(
-            find_bundled_desktop(&root),
-            Some(root.join("b.desktop"))
-        );
+        assert_eq!(find_bundled_desktop(&root), Some(root.join("b.desktop")));
 
         fs::write(root.join("0.desktop"), desktop("First", "")).unwrap();
-        assert_eq!(
-            find_bundled_desktop(&root),
-            Some(root.join("0.desktop"))
-        );
+        assert_eq!(find_bundled_desktop(&root), Some(root.join("0.desktop")));
         fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn sanitizes_names_without_leaving_the_applications_directory() {
-        assert_eq!(sanitize_app_name("Aplicação Fixe"), Some("Aplicação-Fixe".to_owned()));
+        assert_eq!(
+            sanitize_app_name("Aplicação Fixe"),
+            Some("Aplicação-Fixe".to_owned())
+        );
         assert_eq!(sanitize_app_name("a/b\\c"), Some("a-b-c".to_owned()));
         assert_eq!(sanitize_app_name("   "), None);
         assert_eq!(sanitize_app_name("/"), None);
@@ -948,11 +939,7 @@ mod preparation_tests {
         let fixture = dir.join("fixture");
         fs::create_dir_all(&fixture).unwrap();
         fs::write(fixture.join("app.desktop"), desktop("Aplicação Fixe", "")).unwrap();
-        fs::write(
-            fixture.join(".DirIcon"),
-            b"\x89PNG\r\n\x1a\nnot-a-real-png",
-        )
-        .unwrap();
+        fs::write(fixture.join(".DirIcon"), b"\x89PNG\r\n\x1a\nnot-a-real-png").unwrap();
         let script = dir.join("Fake.AppImage");
         fs::write(
             &script,
@@ -1024,11 +1011,7 @@ mod commit_tests {
         let fixture = dir.join("fixture");
         fs::create_dir_all(&fixture).unwrap();
         fs::write(fixture.join("app.desktop"), desktop_text).unwrap();
-        fs::write(
-            fixture.join(".DirIcon"),
-            b"\x89PNG\r\n\x1a\nfake-png-bytes",
-        )
-        .unwrap();
+        fs::write(fixture.join(".DirIcon"), b"\x89PNG\r\n\x1a\nfake-png-bytes").unwrap();
         let script = dir.join(file_name);
         fs::write(
             &script,
@@ -1064,8 +1047,7 @@ mod commit_tests {
         assert_eq!(mode, 0o755);
         assert!(!staging.exists(), "staging should be cleaned after commit");
 
-        let desktop_path = home
-            .join(".local/share/applications/Aplicação-Fixe.desktop");
+        let desktop_path = home.join(".local/share/applications/Aplicação-Fixe.desktop");
         let desktop = fs::read_to_string(&desktop_path).unwrap();
         assert!(desktop.contains("Name=Aplicação Fixe\n"), "{desktop}");
         assert!(
@@ -1107,8 +1089,7 @@ mod commit_tests {
         fs::write(icons_dir.join("Aplicação-Fixe.svg"), "old svg").unwrap();
         fs::write(icons_dir.join("Aplicação-Fixe.xpm"), "old xpm").unwrap();
 
-        let desktop_path = home
-            .join(".local/share/applications/Aplicação-Fixe.desktop");
+        let desktop_path = home.join(".local/share/applications/Aplicação-Fixe.desktop");
         fs::write(&desktop_path, "old desktop").unwrap();
 
         let second = inspect_local_appimage_in(&source, &home).unwrap();
@@ -1123,7 +1104,9 @@ mod commit_tests {
         let entries: Vec<_> = fs::read_dir(home.join(".local/share/applications"))
             .unwrap()
             .flatten()
-            .filter(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("desktop"))
+            .filter(|entry| {
+                entry.path().extension().and_then(|ext| ext.to_str()) == Some("desktop")
+            })
             .collect();
         assert_eq!(entries.len(), 1);
 
@@ -1143,8 +1126,7 @@ mod commit_tests {
         let first = inspect_local_appimage_in(&source, &home).unwrap();
         let target = commit_local_appimage_in(&first, &home).unwrap();
         let before_bytes = fs::read(&target).unwrap();
-        let desktop_path = home
-            .join(".local/share/applications/Aplicação-Fixe.desktop");
+        let desktop_path = home.join(".local/share/applications/Aplicação-Fixe.desktop");
         let before_desktop = fs::read_to_string(&desktop_path).unwrap();
 
         let plan = inspect_local_appimage_in(&target, &home).unwrap();
@@ -1153,11 +1135,7 @@ mod commit_tests {
         assert_eq!(error, "already installed in ~/Applications");
         assert_eq!(fs::read(&target).unwrap(), before_bytes);
         assert_eq!(fs::read_to_string(&desktop_path).unwrap(), before_desktop);
-        assert!(
-            !home
-                .join("Applications/Aplicação-Fixe.part")
-                .exists()
-        );
+        assert!(!home.join("Applications/Aplicação-Fixe.part").exists());
         drop(plan);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -1178,17 +1156,20 @@ mod commit_tests {
         commit_local_appimage_in(&plan, &home).unwrap();
 
         assert!(destination.is_file());
-        let desktop = fs::read_to_string(
-            home.join(".local/share/applications/Sonora.desktop"),
-        )
-        .unwrap();
+        let desktop =
+            fs::read_to_string(home.join(".local/share/applications/Sonora.desktop")).unwrap();
         assert!(desktop.contains("Name=Sonora App\n"), "{desktop}");
-        assert!(desktop.contains(&destination.display().to_string()), "{desktop}");
+        assert!(
+            desktop.contains(&destination.display().to_string()),
+            "{desktop}"
+        );
         assert!(home.join(".local/share/icons/Sonora.png").is_file());
         let entries: Vec<_> = fs::read_dir(home.join(".local/share/applications"))
             .unwrap()
             .flatten()
-            .filter(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("desktop"))
+            .filter(|entry| {
+                entry.path().extension().and_then(|ext| ext.to_str()) == Some("desktop")
+            })
             .collect();
         assert_eq!(entries.len(), 1);
 

@@ -120,10 +120,7 @@ mod tests {
     use super::*;
 
     fn release(tag: &str, assets: &str) -> Release {
-        Release::parse_json(&format!(
-            r#"{{"tag_name":"{tag}","assets":[{assets}]}}"#
-        ))
-        .unwrap()
+        Release::parse_json(&format!(r#"{{"tag_name":"{tag}","assets":[{assets}]}}"#)).unwrap()
     }
 
     fn appimage(name: &str) -> String {
@@ -161,7 +158,10 @@ mod tests {
         let release = release("v0.45.0", &appimage("sonora.AppImage"));
         let check = evaluate(None, &release, &AssetKind::AppImage, None);
         assert_eq!(check.status, UpdateStatus::Unknown);
-        assert!(check.asset.is_some(), "unknown still allows a manual update");
+        assert!(
+            check.asset.is_some(),
+            "unknown still allows a manual update"
+        );
     }
 
     #[test]
@@ -213,13 +213,19 @@ mod tests {
         assert!(is_newer(Some("0.0.1"), "v0.0.6"));
         assert!(!is_newer(Some("0.0.6"), "v0.0.6"));
         assert!(!is_newer(Some("0.0.7"), "v0.0.6"));
-        assert!(!is_newer(None, "v0.0.6"), "nothing to compare, nothing to offer");
+        assert!(
+            !is_newer(None, "v0.0.6"),
+            "nothing to compare, nothing to offer"
+        );
         assert!(!is_newer(Some(""), "v0.0.6"));
     }
 
     #[test]
     fn a_release_without_a_compatible_asset_fails_explicitly() {
-        let release = release("v2", r#"{"name":"README.md","browser_download_url":"u","size":1}"#);
+        let release = release(
+            "v2",
+            r#"{"name":"README.md","browser_download_url":"u","size":1}"#,
+        );
         let check = evaluate(Some("v1"), &release, &AssetKind::AppImage, None);
         assert_eq!(check.status, UpdateStatus::Failed);
         assert!(check.error.is_some());

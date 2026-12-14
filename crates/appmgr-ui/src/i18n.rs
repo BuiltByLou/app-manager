@@ -70,9 +70,8 @@ mod tests {
     #[test]
     fn every_translation_defines_every_english_message() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("i18n");
-        let english = keys(
-            &std::fs::read_to_string(root.join("en").join("app_manager.ftl")).unwrap(),
-        );
+        let english =
+            keys(&std::fs::read_to_string(root.join("en").join("app_manager.ftl")).unwrap());
         for entry in std::fs::read_dir(&root).unwrap() {
             let locale = entry.unwrap().path();
             if locale.file_name().is_some_and(|name| name == "en") {

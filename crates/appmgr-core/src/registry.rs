@@ -87,7 +87,9 @@ pub fn data_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("XDG_DATA_HOME") {
         return PathBuf::from(dir).join("app-manager");
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
     home.join(".local/share/app-manager")
 }
 
@@ -105,10 +107,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "appmgr-registry-{}-{unique}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("appmgr-registry-{}-{unique}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -129,13 +129,19 @@ mod tests {
         let dir = temp_dir();
         let path = dir.join("installed.json");
         let mut registry = Registry::default();
-        registry.insert("appimage:/home/ed/Applications/Sonora.AppImage".to_owned(), managed());
+        registry.insert(
+            "appimage:/home/ed/Applications/Sonora.AppImage".to_owned(),
+            managed(),
+        );
 
         registry.save_to(&path).unwrap();
         let loaded = Registry::load_from(&path);
 
         assert_eq!(registry.apps, loaded.apps);
-        assert_eq!(loaded.get("appimage:/home/ed/Applications/Sonora.AppImage"), Some(&managed()));
+        assert_eq!(
+            loaded.get("appimage:/home/ed/Applications/Sonora.AppImage"),
+            Some(&managed())
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -162,12 +162,16 @@ fn run_sudo_output(args: &[&str]) -> Result<String, String> {
 
 /// Where downloads wait until they are installed.
 pub fn cache_dir() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
     home.join(".cache/app-manager/downloads")
 }
 
 pub fn applications_dir() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
     home.join("Applications")
 }
 
@@ -209,7 +213,10 @@ mod tests {
     #[test]
     fn stable_appimage_name_has_no_version() {
         let path = stable_appimage_path("sonora");
-        assert_eq!(path.file_name().and_then(|name| name.to_str()), Some("sonora.AppImage"));
+        assert_eq!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some("sonora.AppImage")
+        );
     }
 
     #[test]

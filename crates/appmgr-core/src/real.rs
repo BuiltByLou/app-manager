@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::dpkg::{InstalledPackage, parse_apt_mark_manual, parse_auto_installed, parse_dpkg_query};
+use crate::dpkg::{
+    InstalledPackage, parse_apt_mark_manual, parse_auto_installed, parse_dpkg_query,
+};
 use crate::flatpak::{FlatpakApp, parse_flatpak_list};
 use crate::inventory::{DesktopFile, SystemProbe};
 
@@ -53,7 +55,10 @@ impl SystemProbe for RealProbe {
             PathBuf::from("/var/lib/flatpak/exports/share/applications"),
         ];
         dirs.push(self.home.join(".local/share/applications"));
-        dirs.push(self.home.join(".local/share/flatpak/exports/share/applications"));
+        dirs.push(
+            self.home
+                .join(".local/share/flatpak/exports/share/applications"),
+        );
 
         let mut files = Vec::new();
         for dir in dirs {
@@ -174,12 +179,9 @@ impl SystemProbe for RealProbe {
         ]))
         .map(|out| parse_flatpak_list(&out))
         .unwrap_or_default();
-        let remotes = run(Command::new("flatpak").args([
-            "remotes",
-            "--columns=name,url",
-        ]))
-        .map(|out| crate::flatpak::parse_remote_names(&out))
-        .unwrap_or_default();
+        let remotes = run(Command::new("flatpak").args(["remotes", "--columns=name,url"]))
+            .map(|out| crate::flatpak::parse_remote_names(&out))
+            .unwrap_or_default();
         for app in &mut apps {
             app.icon = crate::flatpak_icon::find_icon(&app.id);
             app.from_remote = remotes.contains(&app.origin);
@@ -276,11 +278,7 @@ mod tests {
                     "app apt sem pacote associado: {}",
                     app.name
                 );
-                assert!(
-                    app.version.is_some(),
-                    "app apt sem versão: {}",
-                    app.name
-                );
+                assert!(app.version.is_some(), "app apt sem versão: {}", app.name);
             }
         }
     }
