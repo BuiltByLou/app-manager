@@ -16,6 +16,8 @@ instala ou actualiza apps a partir de releases do GitHub.
 - **Instalação a partir de um repositório GitHub**: cola o URL, escolhe o build
   compatível (`.deb`, `.AppImage`, `.flatpak`) e a app fica pronta a usar, com
   entrada no lançador e ícone.
+- **Instalar um AppImage que já está no disco**, com o `.desktop` e o ícone
+  embutidos.
 - **Actualizações** das apps instaladas por esta via, comparando com a última
   release e mantendo o mesmo formato.
 - **Sem password no código**: a autorização sudo é pedida uma vez por sessão.

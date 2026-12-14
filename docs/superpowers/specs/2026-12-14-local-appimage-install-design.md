@@ -1,7 +1,7 @@
 # Instalar AppImages do disco
 
 Data: 2026-12-14
-Estado: à espera de aprovação
+Estado: implementado
 Âmbito: `app-manager` 0.0.9, `appmgr-core` + `appmgr-ui`
 
 ## Intenção e porquê
