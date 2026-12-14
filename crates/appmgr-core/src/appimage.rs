@@ -281,10 +281,7 @@ impl LocalAppImageInstall {
 }
 
 pub fn inspect_local_appimage(source: &Path) -> Result<LocalAppImageInstall, String> {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    inspect_local_appimage_in(source, &home)
+    inspect_local_appimage_in(source, &home_dir())
 }
 
 fn inspect_local_appimage_in(
@@ -298,11 +295,20 @@ fn inspect_local_appimage_in(
 }
 
 /// Used by the GitHub flow, which already knows the destination path.
-pub(crate) fn prepare_appimage_into(
+pub(crate) fn inspect_appimage_into(
     source: &Path,
     target: &Path,
 ) -> Result<LocalAppImageInstall, String> {
-    let mut plan = prepare_appimage_in(source, &cache_dir())?;
+    inspect_appimage_into_in(source, target, &home_dir())
+}
+
+fn inspect_appimage_into_in(
+    source: &Path,
+    target: &Path,
+    home: &Path,
+) -> Result<LocalAppImageInstall, String> {
+    let cache = home.join(".cache/app-manager/downloads");
+    let mut plan = prepare_appimage_in(source, &cache)?;
     plan.target = target.to_path_buf();
     Ok(plan)
 }
@@ -343,10 +349,7 @@ fn prepare_appimage_in(
     std::fs::set_permissions(&staged_image, std::fs::Permissions::from_mode(0o755))
         .map_err(|error| format!("could not make {} executable: {error}", staged_image.display()))?;
 
-    let output = std::process::Command::new(&staged_image)
-        .arg("--appimage-extract")
-        .current_dir(&dir)
-        .output()
+    let output = run_appimage_extract(&staged_image, &dir)
         .map_err(|error| format!("could not run {}: {error}", staged_image.display()))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -392,6 +395,140 @@ fn prepare_appimage_in(
     })
 }
 
+pub fn commit_local_appimage(plan: LocalAppImageInstall) -> Result<PathBuf, String> {
+    commit_local_appimage_in(&plan, &home_dir())
+}
+
+fn commit_local_appimage_in(plan: &LocalAppImageInstall, home: &Path) -> Result<PathBuf, String> {
+    let target = &plan.target;
+    let source = std::fs::canonicalize(&plan.source)
+        .map_err(|error| format!("could not resolve {}: {error}", plan.source.display()))?;
+    if source == canonical_target_path(target) {
+        return Err("already installed in ~/Applications".to_owned());
+    }
+
+    let stem = target
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .filter(|stem| !stem.is_empty())
+        .ok_or_else(|| format!("{} has no file name", target.display()))?;
+
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+    }
+    let part = match target.parent() {
+        Some(parent) => parent.join(format!("{stem}.part")),
+        None => target.with_file_name(format!("{stem}.part")),
+    };
+    let install = (|| -> Result<(), String> {
+        std::fs::copy(&plan.staged_image, &part).map_err(|error| {
+            format!("could not copy the AppImage to {}: {error}", part.display())
+        })?;
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o755))
+            .map_err(|error| format!("could not make the AppImage executable: {error}"))?;
+        std::fs::rename(&part, target)
+            .map_err(|error| format!("could not move the AppImage into {}: {error}", target.display()))?;
+        Ok(())
+    })();
+    if let Err(error) = install {
+        let _ = std::fs::remove_file(&part);
+        return Err(error);
+    }
+
+    let icons_dir = home.join(".local/share/icons");
+    let desktop_dir = home.join(".local/share/applications");
+    std::fs::create_dir_all(&icons_dir)
+        .map_err(|error| format!("could not create {}: {error}", icons_dir.display()))?;
+    std::fs::create_dir_all(&desktop_dir)
+        .map_err(|error| format!("could not create {}: {error}", desktop_dir.display()))?;
+
+    for extension in ["png", "svg", "xpm"] {
+        let _ = std::fs::remove_file(icons_dir.join(format!("{stem}.{extension}")));
+    }
+    let mut icon_name = desktop_icon_name(plan.desktop.icon.as_deref())
+        .unwrap_or("application-x-executable")
+        .to_owned();
+    if let Some(icon_source) = &plan.icon_source
+        && let Some(extension) = icon_extension(icon_source)
+        && std::fs::copy(icon_source, icons_dir.join(format!("{stem}.{extension}"))).is_ok()
+    {
+        icon_name = stem.clone();
+    }
+
+    let content = render_desktop_entry(&plan.desktop, target, &icon_name);
+    let desktop_path = desktop_dir.join(format!("{stem}.desktop"));
+    let tmp = desktop_dir.join(format!("{stem}.desktop.tmp"));
+    let write = (|| -> Result<(), String> {
+        std::fs::write(&tmp, content)
+            .map_err(|error| format!("could not write {}: {error}", tmp.display()))?;
+        std::fs::rename(&tmp, &desktop_path).map_err(|error| {
+            format!("could not move the desktop entry to {}: {error}", desktop_path.display())
+        })?;
+        Ok(())
+    })();
+    if let Err(error) = write {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error);
+    }
+
+    let _ = std::process::Command::new("update-desktop-database")
+        .arg(&desktop_dir)
+        .output();
+    let _ = std::process::Command::new("gtk-update-icon-cache")
+        .args(["-q", "-t", "-f"])
+        .arg(&icons_dir)
+        .output();
+    Ok(target.clone())
+}
+
+fn canonical_target_path(target: &Path) -> PathBuf {
+    if let Ok(real) = std::fs::canonicalize(target) {
+        return real;
+    }
+    if let (Some(parent), Some(name)) = (target.parent(), target.file_name())
+        && let Ok(real_parent) = std::fs::canonicalize(parent)
+    {
+        return real_parent.join(name);
+    }
+    std::path::absolute(target).unwrap_or_else(|_| target.to_path_buf())
+}
+
+fn desktop_icon_name(icon: Option<&str>) -> Option<&str> {
+    let icon = icon?.trim();
+    if icon.is_empty()
+        || !icon
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-'))
+    {
+        return None;
+    }
+    Some(icon)
+}
+
+fn run_appimage_extract(
+    image: &Path,
+    dir: &Path,
+) -> std::io::Result<std::process::Output> {
+    // On Linux, a concurrent fork in another thread can briefly inherit the
+    // write descriptor of a freshly copied script and make exec return
+    // ETXTBSY. Retry that transient error instead of failing the inspection.
+    for attempt in 0..5 {
+        match std::process::Command::new(image)
+            .arg("--appimage-extract")
+            .current_dir(dir)
+            .output()
+        {
+            Err(error) if error.raw_os_error() == Some(26) && attempt < 4 => {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            result => return result,
+        }
+    }
+    unreachable!("the retry loop always returns on the last attempt")
+}
+
 fn fallback_desktop(stem: &str) -> BundledDesktop {
     BundledDesktop {
         name: stem.to_owned(),
@@ -406,11 +543,10 @@ fn fallback_desktop(stem: &str) -> BundledDesktop {
     }
 }
 
-fn cache_dir() -> PathBuf {
-    let home = std::env::var_os("HOME")
+fn home_dir() -> PathBuf {
+    std::env::var_os("HOME")
         .map(PathBuf::from)
-        .unwrap_or_default();
-    home.join(".cache/app-manager/downloads")
+        .unwrap_or_default()
 }
 
 fn sweep_stale_staging_in(cache: &Path) {
@@ -860,6 +996,202 @@ mod preparation_tests {
 
         assert!(error.contains("AppImage"), "{error}");
         assert!(!home.join(".cache").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod commit_tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "appmgr-commit-{label}-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn fake_appimage(dir: &Path, file_name: &str, desktop_text: &str) -> PathBuf {
+        let fixture = dir.join("fixture");
+        fs::create_dir_all(&fixture).unwrap();
+        fs::write(fixture.join("app.desktop"), desktop_text).unwrap();
+        fs::write(
+            fixture.join(".DirIcon"),
+            b"\x89PNG\r\n\x1a\nfake-png-bytes",
+        )
+        .unwrap();
+        let script = dir.join(file_name);
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\ncp -R \"{}\"/. squashfs-root/\n",
+                fixture.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        script
+    }
+
+    #[test]
+    fn commit_installs_image_desktop_and_icon() {
+        let dir = temp_dir("install");
+        let home = dir.join("home");
+        fs::create_dir_all(&home).unwrap();
+        let source = fake_appimage(
+            &dir,
+            "Fake.AppImage",
+            "[Desktop Entry]\nType=Application\nName=Aplicação Fixe\nExec=/tmp/AppRun --flag %U\nCategories=Utility;\n",
+        );
+
+        let plan = inspect_local_appimage_in(&source, &home).unwrap();
+        let staging = plan.staging_dir().to_path_buf();
+        let target = commit_local_appimage_in(&plan, &home).unwrap();
+        drop(plan);
+
+        assert_eq!(target, home.join("Applications/Aplicação-Fixe.AppImage"));
+        assert!(target.is_file());
+        let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755);
+        assert!(!staging.exists(), "staging should be cleaned after commit");
+
+        let desktop_path = home
+            .join(".local/share/applications/Aplicação-Fixe.desktop");
+        let desktop = fs::read_to_string(&desktop_path).unwrap();
+        assert!(desktop.contains("Name=Aplicação Fixe\n"), "{desktop}");
+        assert!(
+            desktop.contains(&format!("Exec=\"{}\" \"--flag\"\n", target.display())),
+            "{desktop}"
+        );
+        assert!(desktop.contains("Icon=Aplicação-Fixe\n"), "{desktop}");
+
+        let icon_path = home.join(".local/share/icons/Aplicação-Fixe.png");
+        assert_eq!(
+            fs::read(&icon_path).unwrap(),
+            b"\x89PNG\r\n\x1a\nfake-png-bytes"
+        );
+
+        let integration = crate::install::appimage_integration_paths(&target, &home);
+        for path in [&target, &desktop_path, &icon_path] {
+            assert!(integration.contains(path), "missing {path:?}");
+            assert!(path.exists(), "missing {path:?}");
+        }
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn replacing_removes_old_icons_and_does_not_duplicate_desktop() {
+        let dir = temp_dir("replace");
+        let home = dir.join("home");
+        fs::create_dir_all(&home).unwrap();
+        let source = fake_appimage(
+            &dir,
+            "Fake.AppImage",
+            "[Desktop Entry]\nType=Application\nName=Aplicação Fixe\nExec=/tmp/AppRun\n",
+        );
+
+        let first = inspect_local_appimage_in(&source, &home).unwrap();
+        commit_local_appimage_in(&first, &home).unwrap();
+
+        let icons_dir = home.join(".local/share/icons");
+        fs::write(icons_dir.join("Aplicação-Fixe.svg"), "old svg").unwrap();
+        fs::write(icons_dir.join("Aplicação-Fixe.xpm"), "old xpm").unwrap();
+
+        let desktop_path = home
+            .join(".local/share/applications/Aplicação-Fixe.desktop");
+        fs::write(&desktop_path, "old desktop").unwrap();
+
+        let second = inspect_local_appimage_in(&source, &home).unwrap();
+        commit_local_appimage_in(&second, &home).unwrap();
+
+        assert!(icons_dir.join("Aplicação-Fixe.png").is_file());
+        assert!(!icons_dir.join("Aplicação-Fixe.svg").exists());
+        assert!(!icons_dir.join("Aplicação-Fixe.xpm").exists());
+        let desktop = fs::read_to_string(&desktop_path).unwrap();
+        assert!(!desktop.contains("old desktop"));
+        assert!(desktop.contains("Exec="));
+        let entries: Vec<_> = fs::read_dir(home.join(".local/share/applications"))
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("desktop"))
+            .collect();
+        assert_eq!(entries.len(), 1);
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn refuses_when_the_source_is_already_the_target() {
+        let dir = temp_dir("same");
+        let home = dir.join("home");
+        fs::create_dir_all(&home).unwrap();
+        let source = fake_appimage(
+            &dir,
+            "Fake.AppImage",
+            "[Desktop Entry]\nType=Application\nName=Aplicação Fixe\nExec=/tmp/AppRun\n",
+        );
+        let first = inspect_local_appimage_in(&source, &home).unwrap();
+        let target = commit_local_appimage_in(&first, &home).unwrap();
+        let before_bytes = fs::read(&target).unwrap();
+        let desktop_path = home
+            .join(".local/share/applications/Aplicação-Fixe.desktop");
+        let before_desktop = fs::read_to_string(&desktop_path).unwrap();
+
+        let plan = inspect_local_appimage_in(&target, &home).unwrap();
+        let error = commit_local_appimage_in(&plan, &home).unwrap_err();
+
+        assert_eq!(error, "already installed in ~/Applications");
+        assert_eq!(fs::read(&target).unwrap(), before_bytes);
+        assert_eq!(fs::read_to_string(&desktop_path).unwrap(), before_desktop);
+        assert!(
+            !home
+                .join("Applications/Aplicação-Fixe.part")
+                .exists()
+        );
+        drop(plan);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn install_appimage_uses_embedded_name_and_the_explicit_destination() {
+        let dir = temp_dir("github");
+        let home = dir.join("home");
+        fs::create_dir_all(&home).unwrap();
+        let source = fake_appimage(
+            &dir,
+            "Sonora-x86_64.AppImage",
+            "[Desktop Entry]\nType=Application\nName=Sonora App\nExec=/tmp/AppRun\n",
+        );
+        let destination = home.join("Applications/Sonora.AppImage");
+
+        let plan = inspect_appimage_into_in(&source, &destination, &home).unwrap();
+        commit_local_appimage_in(&plan, &home).unwrap();
+
+        assert!(destination.is_file());
+        let desktop = fs::read_to_string(
+            home.join(".local/share/applications/Sonora.desktop"),
+        )
+        .unwrap();
+        assert!(desktop.contains("Name=Sonora App\n"), "{desktop}");
+        assert!(desktop.contains(&destination.display().to_string()), "{desktop}");
+        assert!(home.join(".local/share/icons/Sonora.png").is_file());
+        let entries: Vec<_> = fs::read_dir(home.join(".local/share/applications"))
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("desktop"))
+            .collect();
+        assert_eq!(entries.len(), 1);
+
         fs::remove_dir_all(dir).unwrap();
     }
 }
