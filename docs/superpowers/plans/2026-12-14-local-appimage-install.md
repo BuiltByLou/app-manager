@@ -59,7 +59,7 @@ regressão dos testes de `install.rs`.
 
 ---
 
-## Tarefa 1 — Metadados embutidos: parse, Exec e render
+## Task 1 — Metadados embutidos: parse, Exec e render
 
 **Files:**
 - Create: `crates/appmgr-core/src/appimage.rs`
@@ -104,7 +104,7 @@ regressão dos testes de `install.rs`.
 - [ ] **Passo 5: commit**
   `git add crates/appmgr-core/src/{appimage.rs,lib.rs,desktop.rs} && git commit -m "Parse bundled AppImage desktop metadata"`
 
-## Tarefa 2 — Preparação: staging, extracção, destino e ícone
+## Task 2 — Preparação: staging, extracção, destino e ícone
 
 **Files:**
 - Modify: `crates/appmgr-core/src/appimage.rs`
@@ -159,7 +159,7 @@ regressão dos testes de `install.rs`.
 - [ ] **Passo 5: commit**
   `git add crates/appmgr-core/src/appimage.rs && git commit -m "Prepare local AppImage installs in cache"`
 
-## Tarefa 3 — Commit e fachada GitHub
+## Task 3 — Commit e fachada GitHub
 
 **Files:**
 - Modify: `crates/appmgr-core/src/appimage.rs`
@@ -204,7 +204,7 @@ regressão dos testes de `install.rs`.
 - [ ] **Passo 5: commit**
   `git add crates/appmgr-core/src/{appimage.rs,install.rs} && git commit -m "Install AppImages through embedded desktop metadata"`
 
-## Tarefa 4 — UI: picker, diálogo e estado
+## Task 4 — UI: picker, diálogo e estado
 
 **Files:**
 - Modify: `crates/appmgr-ui/Cargo.toml` (feature `xdg-portal`)
@@ -259,7 +259,7 @@ regressão dos testes de `install.rs`.
 - [ ] **Passo 7: commit**
   `git add crates/appmgr-ui && git commit -m "Choose and install local AppImages from the UI"`
 
-## Tarefa 5 — Ownership GitHub/local e leftovers precisos
+## Task 5 — Ownership GitHub/local e leftovers precisos
 
 **Files:**
 - Modify: `crates/appmgr-ui/src/main.rs` (`install_asset`, `apply_update`)
@@ -289,7 +289,7 @@ regressão dos testes de `install.rs`.
 - [ ] **Passo 5: commit**
   `git add crates/appmgr-core/src/leftovers.rs crates/appmgr-ui/src/main.rs && git commit -m "Keep local AppImages separate from GitHub ownership"`
 
-## Tarefa 6 — Documentação e verificação final
+## Task 6 — Documentação e verificação final
 
 **Files:**
 - Modify: `README.md`
