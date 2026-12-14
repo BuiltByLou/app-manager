@@ -1,3 +1,4 @@
+pub mod appimage;
 pub mod desktop;
 pub mod dpkg;
 pub mod appimage_icon;
