@@ -125,12 +125,17 @@ impl Asset {
 #[derive(Debug, Clone)]
 pub struct Release {
     pub tag: String,
+    /// Release notes (GitHub release body), empty when none were written.
+    pub notes: String,
     pub assets: Vec<Asset>,
 }
 
 #[derive(Deserialize)]
 struct RawRelease {
     tag_name: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
     assets: Vec<RawAsset>,
 }
 
@@ -147,6 +152,7 @@ impl Release {
             serde_json::from_str(text).map_err(|error| format!("invalid release JSON: {error}"))?;
         Ok(Release {
             tag: raw.tag_name,
+            notes: raw.body,
             assets: raw
                 .assets
                 .into_iter()

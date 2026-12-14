@@ -1,17 +1,20 @@
 mod i18n;
+mod local;
 mod prefs;
 mod view_model;
 
 use cosmic::app::{Core, Settings, Task};
-use cosmic::iced::{Alignment, Length, Size};
+use cosmic::iced::{Alignment, Background, Border, Color, Font, Length, Size};
+use cosmic::widget::toaster::{Toast, ToastId, Toasts};
 use cosmic::widget::{self, button, container, scrollable, text};
 use cosmic::{Application, Element};
 
-use appmgr_core::appimage::{LocalAppImageInstall, commit_local_appimage, inspect_local_appimage};
+use appmgr_core::appimage::{LocalAppImageInstall, commit_local_appimage};
 use appmgr_core::github::{Asset, AssetKind, Release, Repo, fetch_latest, installable_assets};
 use appmgr_core::install::{
     appimage_integration_paths, cache_dir, deb_package_name, download, install_appimage,
-    install_deb, install_flatpak, stable_appimage_path,
+    install_apt_package, install_deb, install_flatpak, install_flatpak_id, install_flatpak_ref,
+    stable_appimage_path,
 };
 use appmgr_core::inventory::{App as InstalledApp, InstallKind, Origin, build_inventory};
 use appmgr_core::leftovers::{Leftover, append_history, find_leftovers, trash_paths};
@@ -28,6 +31,7 @@ use std::path::PathBuf;
 use view_model::{SourceTag, format_size, source_tag, visible_rows};
 
 const APP_ID: &str = "io.github.builtbylou.app_manager";
+const SEARCH_INPUT_ID: &str = "app-manager-search";
 
 fn main() -> cosmic::iced::Result {
     let settings = Settings::default().size(Size::new(1000.0, 680.0));
@@ -39,6 +43,188 @@ fn source_tag_label(tag: SourceTag) -> String {
         SourceTag::Hub => fl!("tag-hub"),
         SourceTag::GitHub => fl!("tag-github"),
         SourceTag::Local => fl!("tag-local"),
+        SourceTag::System => fl!("tag-system"),
+    }
+}
+
+const ACCENT_DARK: Color = Color::from_rgb(0.231, 0.510, 0.965);
+const ACCENT_LIGHT: Color = Color::from_rgb(0.145, 0.388, 0.922);
+const BG_DARK: Color = Color::from_rgb(0.086, 0.098, 0.129);
+const BG_LIGHT: Color = Color::from_rgb(0.953, 0.965, 0.980);
+
+fn is_dark(theme: &cosmic::Theme) -> bool {
+    theme.cosmic().is_dark
+}
+
+fn accent(theme: &cosmic::Theme) -> Color {
+    if is_dark(theme) {
+        ACCENT_DARK
+    } else {
+        ACCENT_LIGHT
+    }
+}
+
+fn surface(theme: &cosmic::Theme, alpha: f32) -> Color {
+    if is_dark(theme) {
+        Color::from_rgba(1.0, 1.0, 1.0, alpha)
+    } else {
+        Color::from_rgba(1.0, 1.0, 1.0, (alpha + 0.45).min(0.92))
+    }
+}
+
+fn ink(theme: &cosmic::Theme) -> Color {
+    if is_dark(theme) {
+        Color::from_rgb(0.973, 0.980, 0.988)
+    } else {
+        Color::from_rgb(0.059, 0.090, 0.165)
+    }
+}
+
+fn muted_ink(theme: &cosmic::Theme) -> Color {
+    if is_dark(theme) {
+        Color::from_rgb(0.580, 0.639, 0.722)
+    } else {
+        Color::from_rgb(0.420, 0.447, 0.502)
+    }
+}
+
+fn hairline(theme: &cosmic::Theme, dark_alpha: f32, light_alpha: f32) -> Color {
+    if is_dark(theme) {
+        Color::from_rgba(1.0, 1.0, 1.0, dark_alpha)
+    } else {
+        Color::from_rgba(0.059, 0.090, 0.165, light_alpha)
+    }
+}
+
+fn root_style(theme: &cosmic::Theme) -> container::Style {
+    let background = if is_dark(theme) {
+        Color { a: 0.78, ..BG_DARK }
+    } else {
+        Color {
+            a: 0.84,
+            ..BG_LIGHT
+        }
+    };
+    container::Style {
+        background: Some(Background::Color(background)),
+        text_color: Some(ink(theme)),
+        border: Border {
+            color: hairline(theme, 0.12, 0.12),
+            width: 1.0,
+            radius: 20.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+fn panel_style(theme: &cosmic::Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(surface(theme, 0.05))),
+        text_color: Some(ink(theme)),
+        border: Border {
+            color: hairline(theme, 0.10, 0.08),
+            width: 1.0,
+            radius: 14.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+fn inspector_style(theme: &cosmic::Theme) -> container::Style {
+    let background = if is_dark(theme) {
+        Color::from_rgba(0.051, 0.063, 0.086, 0.86)
+    } else {
+        Color::from_rgba(1.0, 1.0, 1.0, 0.78)
+    };
+    container::Style {
+        background: Some(Background::Color(background)),
+        text_color: Some(ink(theme)),
+        border: Border {
+            color: hairline(theme, 0.10, 0.09),
+            width: 1.0,
+            radius: 14.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+fn row_style(theme: &cosmic::Theme, selected: bool, dimmed: bool) -> container::Style {
+    let background = if selected {
+        let mut color = accent(theme);
+        color.a = if is_dark(theme) { 0.20 } else { 0.12 };
+        color
+    } else {
+        surface(theme, 0.045)
+    };
+    container::Style {
+        background: Some(Background::Color(background)),
+        text_color: Some(if dimmed { muted_ink(theme) } else { ink(theme) }),
+        border: Border {
+            color: if selected {
+                accent(theme)
+            } else {
+                hairline(theme, 0.06, 0.06)
+            },
+            width: 1.0,
+            radius: 12.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+fn badge_style(
+    theme: &cosmic::Theme,
+    rgb: (f32, f32, f32),
+    dark_text: (f32, f32, f32),
+) -> container::Style {
+    let background = if is_dark(theme) {
+        Color::from_rgba(rgb.0, rgb.1, rgb.2, 0.18)
+    } else {
+        Color::from_rgba(rgb.0, rgb.1, rgb.2, 0.14)
+    };
+    let text_color = if is_dark(theme) {
+        Color::from_rgb(dark_text.0, dark_text.1, dark_text.2)
+    } else {
+        Color::from_rgb(rgb.0 * 0.78, rgb.1 * 0.7, rgb.2 * 0.7)
+    };
+    container::Style {
+        background: Some(Background::Color(background)),
+        text_color: Some(text_color),
+        border: Border {
+            radius: 6.0.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+fn neutral_badge_style(theme: &cosmic::Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(surface(theme, 0.07))),
+        text_color: Some(muted_ink(theme)),
+        border: Border {
+            color: hairline(theme, 0.12, 0.10),
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    GitHub,
+    Local,
+    Hub,
+}
+
+impl Tab {
+    fn label(self) -> String {
+        match self {
+            Self::GitHub => fl!("tab-github"),
+            Self::Local => fl!("tab-local"),
+            Self::Hub => fl!("tab-hub-view"),
+        }
     }
 }
 
@@ -110,6 +296,9 @@ pub enum Message {
     OpenDetails(usize),
 
     CloseDetail,
+    DetailRemovePrompt(bool),
+    LaunchApp(usize),
+    CopySource(String),
     ToggleProtected,
     OpenMenu(usize),
     CloseMenu,
@@ -140,15 +329,33 @@ pub enum Message {
     LeftoversTrashed,
     SetConfirmRemovals(bool),
     MaintUrl(String),
+    MaintSuggestion(String),
     LoadRepo,
     RepoLoaded(Result<(Repo, Release), String>),
     InstallAsset(AssetKind),
     AssetInstalled(Result<String, String>),
     ChooseLocalAppImage,
     LocalAppImageChosen(Result<Option<PathBuf>, String>),
-    LocalAppImageInspected(Result<LocalAppImageInstall, String>),
+    SelectLocalFile(PathBuf),
+    LocalInspected(Result<local::LocalPlan, String>),
+    ConfirmLocalPlan,
+    LocalOtherInstalled(Result<String, String>),
     ConfirmLocalAppImage,
     LocalAppImageInstalled(Result<PathBuf, String>),
+    SetTab(Tab),
+    SetTheme(prefs::ThemeMode),
+    FocusSearch,
+    ClearSearch,
+    Escape,
+    MoveSelection(i32),
+    CloseToast(ToastId),
+    SelectAsset(AssetKind),
+    HubQuery(String),
+    HubSearch,
+    HubResults(Result<Vec<local::HubResult>, String>),
+    InstallHub(usize),
+    HubInstalled(Result<String, String>),
+    DismissLocalPlan,
     CheckUpdates,
     CheckApp(usize),
     UpdatesChecked(Vec<(String, UpdateCheck)>),
@@ -197,6 +404,8 @@ pub struct AppManager {
     selected: Option<String>,
     /// Id of the app whose details panel is open.
     detail: Option<String>,
+    /// Inline remove confirmation inside the inspector.
+    detail_remove_prompt: bool,
     /// Whether locked system apps are listed.
     show_protected: bool,
     /// Id of the app whose three-dot menu is open.
@@ -216,14 +425,31 @@ pub struct AppManager {
     checking_updates: HashSet<String>,
     checking_all: bool,
     update_note: String,
-    /// Maintainer page state.
+    /// Theme persisted in the preferences file.
+    theme: prefs::ThemeMode,
+    /// Discreet notifications shown in the bottom-left corner.
+    toasts: Toasts<Message>,
+    /// Installer page state.
+    tab: Tab,
     maint_url: String,
     maint_repo: Option<Repo>,
     maint_release: Option<Release>,
     /// Installable assets of `maint_release`, filtered once when it loads.
     maint_assets: Vec<Asset>,
+    maint_selected_asset: Option<AssetKind>,
     maint_status: String,
     maint_working: bool,
+    /// Local file tab state.
+    local_plan: Option<local::LocalPlan>,
+    local_status: String,
+    local_busy: bool,
+    recent_local: Vec<PathBuf>,
+    /// Hub tab state.
+    hub_query: String,
+    hub_results: Vec<local::HubResult>,
+    hub_error: Option<String>,
+    hub_searching: bool,
+    hub_installing: Option<usize>,
 }
 
 impl Application for AppManager {
@@ -244,6 +470,8 @@ impl Application for AppManager {
     }
 
     fn init(core: Core, _flags: ()) -> (Self, Task<Message>) {
+        let prefs = Preferences::load();
+        let theme = prefs.theme;
         (
             Self {
                 core,
@@ -259,27 +487,76 @@ impl Application for AppManager {
                 loading: true,
                 selected: None,
                 detail: None,
-                show_protected: true,
+                detail_remove_prompt: false,
+                show_protected: false,
                 menu: None,
                 dialog: None,
                 authorized: false,
                 keepalive_started: false,
                 password: String::new(),
-                confirm_removals: Preferences::load().confirm_removals,
+                confirm_removals: prefs.confirm_removals,
                 registry: Registry::load(),
                 updates: HashMap::new(),
                 checking_updates: HashSet::new(),
                 checking_all: false,
                 update_note: String::new(),
+                theme,
+                toasts: Toasts::new(Message::CloseToast),
+                tab: Tab::GitHub,
                 maint_url: String::new(),
                 maint_repo: None,
                 maint_release: None,
                 maint_assets: Vec::new(),
+                maint_selected_asset: None,
                 maint_status: String::new(),
                 maint_working: false,
+                local_plan: None,
+                local_status: String::new(),
+                local_busy: false,
+                recent_local: local::recent_downloads(),
+                hub_query: String::new(),
+                hub_results: Vec::new(),
+                hub_error: None,
+                hub_searching: false,
+                hub_installing: None,
             },
-            Task::batch([load_inventory(), check_auth()]),
+            Task::batch([
+                load_inventory(),
+                check_auth(),
+                cosmic::command::set_theme(theme_for(theme)),
+            ]),
         )
+    }
+
+    fn on_search(&mut self) -> Task<Message> {
+        focus_search()
+    }
+
+    fn on_escape(&mut self) -> Task<Message> {
+        self.update(Message::Escape)
+    }
+
+    fn subscription(&self) -> cosmic::iced::Subscription<Message> {
+        use cosmic::iced::keyboard::{Event as KeyEvent, Key, key::Named};
+        cosmic::iced::event::listen_with(|event, _status, _window| match event {
+            cosmic::iced::Event::Keyboard(KeyEvent::KeyPressed { key, modifiers, .. }) => {
+                match key.as_ref() {
+                    Key::Character(character)
+                        if modifiers.control() && character.eq_ignore_ascii_case("k") =>
+                    {
+                        Some(Message::FocusSearch)
+                    }
+                    Key::Named(Named::Escape) => Some(Message::Escape),
+                    Key::Named(Named::ArrowDown) => Some(Message::MoveSelection(1)),
+                    Key::Named(Named::ArrowUp) => Some(Message::MoveSelection(-1)),
+                    _ => None,
+                }
+            }
+            cosmic::iced::Event::Window(cosmic::iced::window::Event::FileDropped(paths)) => {
+                paths.first().cloned().map(Message::SelectLocalFile)
+            }
+            _ => None,
+        })
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -341,6 +618,7 @@ impl Application for AppManager {
                 };
                 self.selected = Some(id.clone());
                 self.detail = Some(id.clone());
+                self.detail_remove_prompt = false;
                 // A linked app is checked the first time its details open, so
                 // the pane can show the update without hunting for "Check".
                 if !self.updates.contains_key(&id)
@@ -355,16 +633,35 @@ impl Application for AppManager {
             }
             Message::CloseDetail => {
                 self.detail = None;
+                self.detail_remove_prompt = false;
                 Task::none()
+            }
+            Message::DetailRemovePrompt(show) => {
+                self.detail_remove_prompt = show;
+                Task::none()
+            }
+            Message::LaunchApp(index) => {
+                let Some(app) = self.apps.get(index).cloned() else {
+                    return Task::none();
+                };
+                match launch_app(&app) {
+                    Ok(()) => Task::none(),
+                    Err(error) => self.toast(error),
+                }
+            }
+            Message::CopySource(value) => {
+                if let Err(error) = copy_to_clipboard(&value) {
+                    return self.toast(format!("Could not copy: {error}"));
+                }
+                self.toast("Copied repository path".to_owned())
             }
             Message::ToggleProtected => {
                 self.show_protected = !self.show_protected;
-                self.rebuild_rows();
-                if let Some(selected) = self.selected.as_deref()
-                    && !self.is_visible(selected)
-                {
-                    self.selected = None;
+                if !self.show_protected && self.source_filter == Some(SourceTag::System) {
+                    self.source_filter = None;
                 }
+                self.rebuild_rows();
+                self.prune_selection();
                 Task::none()
             }
             Message::OpenMenu(index) => {
@@ -594,6 +891,10 @@ impl Application for AppManager {
                 self.maint_url = url;
                 Task::none()
             }
+            Message::MaintSuggestion(url) => {
+                self.maint_url = url;
+                self.update(Message::LoadRepo)
+            }
             Message::LoadRepo => {
                 let url = self.maint_url.clone();
                 self.maint_working = true;
@@ -617,6 +918,8 @@ impl Application for AppManager {
                     Ok((repo, release)) => {
                         self.maint_status = format!("Loaded {}", release.tag);
                         self.maint_assets = installable_assets(&release);
+                        self.maint_selected_asset =
+                            self.maint_assets.first().map(|asset| asset.kind);
                         self.maint_repo = Some(repo);
                         self.maint_release = Some(release);
                     }
@@ -648,13 +951,15 @@ impl Application for AppManager {
                 self.maint_working = false;
                 match result {
                     Ok(message) => {
-                        self.maint_status = message;
+                        self.maint_status = message.clone();
                         // The installer recorded the repository on disk. Read
                         // it back so the new app is already tagged GitHub and
                         // can be checked for updates without a restart.
                         self.registry = Registry::load();
                         self.loading = true;
-                        load_inventory()
+                        let reload = load_inventory();
+                        let toast = self.toast(message);
+                        Task::batch([reload, toast])
                     }
                     Err(error) => {
                         self.maint_status = error;
@@ -663,48 +968,88 @@ impl Application for AppManager {
                 }
             }
             Message::ChooseLocalAppImage => {
-                if self.maint_working {
+                if self.local_busy {
                     return Task::none();
                 }
-                self.maint_working = true;
-                self.maint_status.clear();
-                Task::perform(choose_appimage(), |result| {
+                self.local_busy = true;
+                self.local_status.clear();
+                Task::perform(local::choose_file(), |result| {
                     cosmic::Action::App(Message::LocalAppImageChosen(result))
                 })
             }
             Message::LocalAppImageChosen(result) => match result {
                 Ok(None) => {
-                    self.maint_working = false;
+                    self.local_busy = false;
                     Task::none()
                 }
-                Ok(Some(path)) => {
-                    self.maint_status = fl!("maint-local-reading");
-                    Task::perform(async move { inspect_local_appimage(&path) }, |result| {
-                        cosmic::Action::App(Message::LocalAppImageInspected(result))
-                    })
-                }
+                Ok(Some(path)) => self.select_local_file(path),
                 Err(error) => {
-                    self.maint_working = false;
-                    self.maint_status = error;
+                    self.local_busy = false;
+                    self.local_status = error;
                     Task::none()
                 }
             },
-            Message::LocalAppImageInspected(result) => match result {
-                Ok(plan) => {
-                    self.maint_working = false;
-                    if plan.target.exists() {
-                        self.dialog = Some(Dialog::LocalAppImage { plan });
-                        Task::none()
-                    } else {
-                        self.start_local_commit(plan)
+            Message::SelectLocalFile(path) => {
+                self.show_maintainer = true;
+                self.tab = Tab::Local;
+                self.select_local_file(path)
+            }
+            Message::LocalInspected(result) => {
+                self.local_busy = false;
+                match result {
+                    Ok(plan) => {
+                        self.local_status.clear();
+                        self.local_plan = Some(plan);
+                    }
+                    Err(error) => {
+                        self.local_plan = None;
+                        self.local_status = error;
                     }
                 }
-                Err(error) => {
-                    self.maint_working = false;
-                    self.maint_status = error;
-                    Task::none()
+                Task::none()
+            }
+            Message::DismissLocalPlan => {
+                self.local_plan = None;
+                self.local_status.clear();
+                Task::none()
+            }
+            Message::ConfirmLocalPlan => {
+                let Some(plan) = self.local_plan.clone() else {
+                    return Task::none();
+                };
+                if let Some(appimage) = plan.appimage {
+                    if appimage.target.exists() {
+                        self.dialog = Some(Dialog::LocalAppImage { plan: appimage });
+                        Task::none()
+                    } else {
+                        self.local_plan = None;
+                        self.start_local_commit(appimage)
+                    }
+                } else {
+                    self.local_plan = None;
+                    self.local_busy = true;
+                    self.local_status = format!("Installing {}…", plan.name);
+                    Task::perform(async move { install_local_plan(plan) }, |result| {
+                        cosmic::Action::App(Message::LocalOtherInstalled(result))
+                    })
                 }
-            },
+            }
+            Message::LocalOtherInstalled(result) => {
+                self.local_busy = false;
+                match result {
+                    Ok(message) => {
+                        self.local_status = String::new();
+                        self.loading = true;
+                        let reload = load_inventory();
+                        let toast = self.toast(message);
+                        Task::batch([reload, toast])
+                    }
+                    Err(error) => {
+                        self.local_status = error;
+                        Task::none()
+                    }
+                }
+            }
             Message::ConfirmLocalAppImage => match self.dialog.take() {
                 Some(Dialog::LocalAppImage { plan }) => self.start_local_commit(plan),
                 other => {
@@ -713,7 +1058,7 @@ impl Application for AppManager {
                 }
             },
             Message::LocalAppImageInstalled(result) => {
-                self.maint_working = false;
+                self.local_busy = false;
                 match result {
                     Ok(path) => {
                         let name = path
@@ -721,7 +1066,7 @@ impl Application for AppManager {
                             .and_then(|stem| stem.to_str())
                             .unwrap_or("AppImage")
                             .to_owned();
-                        self.maint_status = fl!("maint-local-installed", name = name);
+                        let mut message = fl!("maint-local-installed", name = name);
                         // A local install is not owned by a GitHub source
                         // anymore. Drop a stale link if one existed.
                         let id = format!("appimage:{}", path.display());
@@ -729,17 +1074,17 @@ impl Application for AppManager {
                         if registry.remove(&id).is_some()
                             && let Err(error) = registry.save()
                         {
-                            self.maint_status = format!(
-                                "{} (the source could not be saved: {error})",
-                                self.maint_status
-                            );
+                            message = format!("{message} (the source could not be saved: {error})");
                         }
                         self.registry = Registry::load();
                         self.loading = true;
-                        load_inventory()
+                        self.recent_local = local::recent_downloads();
+                        let reload = load_inventory();
+                        let toast = self.toast(message);
+                        Task::batch([reload, toast])
                     }
                     Err(error) => {
-                        self.maint_status = error;
+                        self.local_status = error;
                         Task::none()
                     }
                 }
@@ -769,13 +1114,18 @@ impl Application for AppManager {
                 check_updates(vec![(app.id.clone(), managed)])
             }
             Message::UpdatesChecked(results) => {
+                let was_checking_all = self.checking_all;
                 for (id, check) in &results {
                     self.checking_updates.remove(id);
                     self.updates.insert(id.clone(), check.clone());
                 }
                 self.checking_all = !self.checking_updates.is_empty();
                 self.update_note = self.update_summary();
-                Task::none()
+                if was_checking_all && !self.checking_all {
+                    self.toast(self.update_note.clone())
+                } else {
+                    Task::none()
+                }
             }
             Message::ApplyUpdate(index) => {
                 let Some(app) = self.apps.get(index).cloned() else {
@@ -915,8 +1265,145 @@ impl Application for AppManager {
                 self.prune_selection();
                 Task::none()
             }
+            Message::SetTab(tab) => {
+                self.tab = tab;
+                if tab == Tab::Local {
+                    self.recent_local = local::recent_downloads();
+                }
+                Task::none()
+            }
+            Message::SetTheme(mode) => {
+                self.theme = mode;
+                Preferences {
+                    confirm_removals: self.confirm_removals,
+                    theme: mode,
+                }
+                .save();
+                cosmic::command::set_theme(theme_for(mode))
+            }
+            Message::FocusSearch => {
+                if self.show_maintainer {
+                    Task::none()
+                } else {
+                    focus_search()
+                }
+            }
+            Message::ClearSearch => {
+                self.query.clear();
+                self.rebuild_rows();
+                focus_search()
+            }
+            Message::Escape => {
+                if self.dialog.is_some() {
+                    self.close_dialog();
+                } else if self.menu.is_some() {
+                    self.menu = None;
+                } else if self.local_plan.is_some() {
+                    self.local_plan = None;
+                } else if !self.query.is_empty() {
+                    self.query.clear();
+                    self.rebuild_rows();
+                }
+                Task::none()
+            }
+            Message::MoveSelection(delta) => {
+                if self.show_maintainer || self.all_rows.is_empty() {
+                    return Task::none();
+                }
+                let current = self.selected.as_deref().and_then(|id| {
+                    self.all_rows
+                        .iter()
+                        .position(|&index| self.apps[index].id == id)
+                });
+                let position = match (current, delta >= 0) {
+                    (Some(position), true) => (position + 1).min(self.all_rows.len() - 1),
+                    (Some(position), false) => position.saturating_sub(1),
+                    (None, true) => 0,
+                    (None, false) => self.all_rows.len() - 1,
+                };
+                if let Some(&index) = self.all_rows.get(position) {
+                    let id = self.apps[index].id.clone();
+                    self.selected = Some(id.clone());
+                    self.detail = Some(id);
+                    self.menu = None;
+                }
+                Task::none()
+            }
+            Message::CloseToast(id) => {
+                self.toasts.remove(id);
+                Task::none()
+            }
+            Message::SelectAsset(kind) => {
+                self.maint_selected_asset = Some(kind);
+                Task::none()
+            }
+            Message::HubQuery(query) => {
+                self.hub_query = query;
+                Task::none()
+            }
+            Message::HubSearch => {
+                let query = self.hub_query.trim().to_owned();
+                if query.is_empty() {
+                    self.hub_results.clear();
+                    self.hub_error = None;
+                    return Task::none();
+                }
+                if self.hub_searching {
+                    return Task::none();
+                }
+                self.hub_searching = true;
+                self.hub_error = None;
+                Task::perform(async move { local::hub_search(&query) }, |result| {
+                    cosmic::Action::App(Message::HubResults(result))
+                })
+            }
+            Message::HubResults(result) => {
+                self.hub_searching = false;
+                match result {
+                    Ok(results) => {
+                        self.hub_results = results;
+                        self.hub_error = None;
+                    }
+                    Err(error) => {
+                        self.hub_results.clear();
+                        self.hub_error = Some(error);
+                    }
+                }
+                Task::none()
+            }
+            Message::InstallHub(index) => {
+                if self.hub_installing.is_some() {
+                    return Task::none();
+                }
+                let Some(result) = self.hub_results.get(index).cloned() else {
+                    return Task::none();
+                };
+                self.hub_installing = Some(index);
+                self.hub_error = None;
+                Task::perform(async move { install_hub(result) }, |result| {
+                    cosmic::Action::App(Message::HubInstalled(result))
+                })
+            }
+            Message::HubInstalled(result) => {
+                self.hub_installing = None;
+                match result {
+                    Ok(message) => {
+                        self.loading = true;
+                        let reload = load_inventory();
+                        let toast = self.toast(message);
+                        Task::batch([reload, toast])
+                    }
+                    Err(error) => {
+                        self.hub_error = Some(error);
+                        Task::none()
+                    }
+                }
+            }
             Message::ToggleMaintainer => {
                 self.show_maintainer = !self.show_maintainer;
+                if self.show_maintainer {
+                    self.recent_local = local::recent_downloads();
+                }
                 self.selected = None;
                 self.detail = None;
                 self.menu = None;
@@ -926,6 +1413,7 @@ impl Application for AppManager {
     }
 
     fn view(&self) -> Element<'_, Message> {
+        let theme = cosmic::theme::active();
         let check_label = if self.checking_all {
             fl!("update-checking")
         } else {
@@ -941,37 +1429,98 @@ impl Application for AppManager {
         } else {
             fl!("nav-maintainer")
         };
-        let header = widget::row![
+        let install = if self.show_maintainer {
+            button::standard(install_label).on_press(Message::ToggleMaintainer)
+        } else {
+            button::suggested(install_label).on_press(Message::ToggleMaintainer)
+        };
+
+        let dark_label = "Dark Frost";
+        let light_label = "Light Frost";
+        let dark_button = if self.theme == prefs::ThemeMode::Dark {
+            button::suggested(dark_label).on_press(Message::SetTheme(prefs::ThemeMode::Dark))
+        } else {
+            button::text(dark_label).on_press(Message::SetTheme(prefs::ThemeMode::Dark))
+        };
+        let light_button = if self.theme == prefs::ThemeMode::Light {
+            button::suggested(light_label).on_press(Message::SetTheme(prefs::ThemeMode::Light))
+        } else {
+            button::text(light_label).on_press(Message::SetTheme(prefs::ThemeMode::Light))
+        };
+
+        let app_mark: Element<'_, Message> =
+            container(widget::icon::from_name("system-software-install-symbolic").size(26))
+                .padding(8)
+                .class(cosmic::theme::Container::custom(|theme| container::Style {
+                    background: Some(Background::Color(accent(theme))),
+                    text_color: Some(Color::WHITE),
+                    border: Border {
+                        radius: 10.0.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }))
+                .into();
+
+        let heading = widget::column![
             text::title3(fl!("app-title")),
-            widget::Space::new().width(Length::Fill),
-            button::standard(install_label).on_press(Message::ToggleMaintainer),
-            check,
+            text(self.header_subtitle())
+                .size(12)
+                .class(cosmic::theme::Text::Color(muted_ink(&theme))),
         ]
-        .spacing(12)
-        .align_y(Alignment::Center);
+        .spacing(1);
 
-        let mut content = widget::column![header].spacing(12);
+        let header = container(
+            widget::row![
+                app_mark,
+                heading,
+                widget::Space::new().width(Length::Fill),
+                widget::row![dark_button, light_button].spacing(2),
+                install,
+                check,
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+        )
+        .padding([12, 16])
+        .width(Length::Fill)
+        .class(cosmic::theme::Container::custom(panel_style));
+
+        let mut content = widget::column![header].spacing(10);
         if !self.update_note.is_empty() {
-            content = content.push(text::caption(self.update_note.clone()));
-        }
-
-        if !self.show_maintainer {
-            content = content.push(self.search_row());
-            content = content.push(self.filter_row());
-        }
-
-        let body = self.body();
-        if let Some((index, app)) = self.detail_app() {
             content = content.push(
-                widget::row![body, self.detail(index, app)]
-                    .spacing(16)
+                text::caption(self.update_note.clone())
+                    .class(cosmic::theme::Text::Color(muted_ink(&theme))),
+            );
+        }
+
+        if self.show_maintainer {
+            content = content.push(self.maintainer_page());
+        } else {
+            let list_column =
+                widget::column![self.search_row(), self.filter_row(), self.list_page(),]
+                    .spacing(10)
+                    .width(Length::Fill)
+                    .height(Length::Fill);
+
+            let inspector: Element<'_, Message> = if let Some((index, app)) = self.detail_app() {
+                self.detail(index, app)
+            } else {
+                self.empty_inspector()
+            };
+
+            content = content.push(
+                widget::row![list_column, inspector]
+                    .spacing(14)
                     .height(Length::Fill),
             );
-        } else {
-            content = content.push(body);
         }
 
-        container(content.padding(20).width(Length::Fill).height(Length::Fill)).into()
+        let root: Element<'_, Message> =
+            container(content.padding(16).width(Length::Fill).height(Length::Fill))
+                .class(cosmic::theme::Container::custom(root_style))
+                .into();
+        widget::toaster(&self.toasts, root).into()
     }
 
     fn dialog(&self) -> Option<Element<'_, Message>> {
@@ -1009,6 +1558,7 @@ impl AppManager {
             &self.query,
             self.kind_filter,
             self.source_filter,
+            self.show_protected,
             |app| registry.get(&app.id).is_some(),
         );
     }
@@ -1143,6 +1693,7 @@ impl AppManager {
         self.confirm_removals = confirm;
         Preferences {
             confirm_removals: confirm,
+            theme: self.theme,
         }
         .save();
     }
@@ -1154,9 +1705,69 @@ impl AppManager {
         self.dialog = None;
     }
 
+    fn toast(&mut self, message: String) -> Task<Message> {
+        self.toasts
+            .push(Toast::new(message))
+            .map(cosmic::Action::App)
+    }
+
+    fn select_local_file(&mut self, path: PathBuf) -> Task<Message> {
+        self.local_busy = true;
+        self.local_status = fl!("maint-local-reading");
+        self.local_plan = None;
+        Task::perform(async move { local::inspect(&path) }, |result| {
+            cosmic::Action::App(Message::LocalInspected(result))
+        })
+    }
+
+    fn header_subtitle(&self) -> String {
+        if self.checking_all {
+            return fl!("update-checking");
+        }
+        let available = self
+            .updates
+            .values()
+            .filter(|check| check.status == UpdateStatus::Available)
+            .count();
+        if available > 1 {
+            format!("{available} updates available")
+        } else if available == 1 {
+            "1 update available".to_owned()
+        } else if !self.update_note.is_empty() {
+            self.update_note.clone()
+        } else if self.apps.is_empty() {
+            "Loading your apps…".to_owned()
+        } else {
+            "All linked apps are up to date".to_owned()
+        }
+    }
+
+    fn empty_inspector(&self) -> Element<'_, Message> {
+        let theme = cosmic::theme::active();
+        container(
+            widget::column![
+                widget::icon::from_name("system-search-symbolic").size(40),
+                text::title3("Details"),
+                text::body("Select an app to inspect its version, source and actions.")
+                    .class(cosmic::theme::Text::Color(muted_ink(&theme))),
+            ]
+            .spacing(10)
+            .align_x(Alignment::Center)
+            .width(Length::Fill),
+        )
+        .padding(24)
+        .width(Length::Fixed(370.0))
+        .height(Length::Fill)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center)
+        .class(cosmic::theme::Container::custom(inspector_style))
+        .into()
+    }
+
     fn start_local_commit(&mut self, plan: LocalAppImageInstall) -> Task<Message> {
-        self.maint_working = true;
-        self.maint_status = fl!("maint-local-installing", name = plan.name.clone());
+        self.local_busy = true;
+        self.local_status = fl!("maint-local-installing", name = plan.name.clone());
+        self.dialog = None;
         Task::perform(async move { commit_local_appimage(plan) }, |result| {
             cosmic::Action::App(Message::LocalAppImageInstalled(result))
         })
@@ -1200,9 +1811,22 @@ impl AppManager {
     }
 
     fn search_row(&self) -> Element<'_, Message> {
-        let search = widget::text_input(fl!("search-placeholder"), &self.query)
+        let mut search = widget::text_input(fl!("search-placeholder"), &self.query)
+            .id(widget::Id::new(SEARCH_INPUT_ID))
             .on_input(Message::Search)
+            .leading_icon(
+                widget::icon::from_name("system-search-symbolic")
+                    .size(16)
+                    .into(),
+            )
             .width(Length::Fill);
+        if !self.query.is_empty() {
+            search = search.trailing_icon(
+                button::icon(widget::icon::from_name("edit-clear-symbolic").size(14))
+                    .on_press(Message::ClearSearch)
+                    .into(),
+            );
+        }
 
         let refresh = if self.loading {
             button::standard(fl!("refreshing"))
@@ -1210,47 +1834,66 @@ impl AppManager {
             button::standard(fl!("refresh")).on_press(Message::Refresh)
         };
 
-        widget::row![search, refresh]
-            .spacing(12)
-            .align_y(Alignment::Center)
-            .into()
+        widget::row![
+            search,
+            container(text("Ctrl+K").font(Font::MONOSPACE).size(11))
+                .padding([4, 8])
+                .class(cosmic::theme::Container::custom(neutral_badge_style)),
+            refresh,
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into()
     }
 
-    fn body(&self) -> Element<'_, Message> {
-        if self.loading && self.apps.is_empty() {
-            return centred(fl!("loading-apps"));
-        }
-        if self.show_maintainer {
-            return self.maintainer_page();
-        }
-        self.list_page()
-    }
-
-    /// Tag filters, one row per tag family. Picking the active chip clears it.
+    /// Safety-first filters: manageable categories first, locked system
+    /// packages behind an explicit switch, and sources as secondary pills.
     fn filter_row(&self) -> Element<'_, Message> {
+        let theme = cosmic::theme::active();
         let mut kinds = widget::row![].spacing(6);
         kinds = kinds.push(self.kind_chip(None, fl!("tag-all")));
         for (kind, label) in [
             (InstallKind::User, fl!("tag-user")),
             (InstallKind::PreInstalled, fl!("tag-preinstalled")),
-            (InstallKind::System, fl!("tag-system")),
         ] {
             kinds = kinds.push(self.kind_chip(Some(kind), label));
         }
 
+        let protected_count = self
+            .apps
+            .iter()
+            .filter(|app| app.protected || app.kind == InstallKind::System)
+            .count();
+        let toggle: Element<'_, Message> = widget::checkbox(self.show_protected)
+            .label(format!("{} · {protected_count}", fl!("show-system")))
+            .on_toggle(|_| Message::ToggleProtected)
+            .into();
+        let kind_row = widget::row![kinds, widget::Space::new().width(Length::Fill), toggle]
+            .spacing(10)
+            .align_y(Alignment::Center);
+
         let mut sources = widget::row![].spacing(6);
         sources = sources.push(self.source_chip(None, fl!("tag-any-source")));
         for (tag, label) in [
-            (SourceTag::Hub, fl!("tag-hub")),
             (SourceTag::GitHub, fl!("tag-github")),
             (SourceTag::Local, fl!("tag-local")),
+            (SourceTag::Hub, fl!("tag-hub")),
         ] {
             sources = sources.push(self.source_chip(Some(tag), label));
         }
+        if self.show_protected {
+            sources = sources.push(self.source_chip(Some(SourceTag::System), fl!("tag-system")));
+        }
 
-        widget::column![kinds.wrap(), sources.wrap()]
-            .spacing(6)
-            .into()
+        widget::column![
+            kind_row,
+            sources.wrap(),
+            text::caption("Locked packages are hidden by default to keep removals safe.")
+                .size(11)
+                .class(cosmic::theme::Text::Color(muted_ink(&theme))),
+        ]
+        .spacing(6)
+        .into()
     }
 
     fn kind_chip(&self, kind: Option<InstallKind>, label: String) -> Element<'_, Message> {
@@ -1297,6 +1940,7 @@ impl AppManager {
             app,
             RowView {
                 subtitle,
+                kind: app.kind,
                 kind_tag: tags.map(|(kind, _)| kind.as_str()).unwrap_or(""),
                 source_tag: tags.map(|(_, source)| source.as_str()).unwrap_or(""),
                 icon,
@@ -1314,45 +1958,61 @@ impl AppManager {
     /// One list for every app. Locked (protected) apps stay at the bottom,
     /// behind a toggle, so they never get in the way of a quick removal.
     fn list_page(&self) -> Element<'_, Message> {
-        let (removable, protected): (Vec<usize>, Vec<usize>) = self
-            .all_rows
-            .iter()
-            .copied()
-            .partition(|&index| !self.apps[index].protected);
+        let theme = cosmic::theme::active();
+        let (manageable, protected): (Vec<usize>, Vec<usize>) =
+            self.all_rows.iter().copied().partition(|&index| {
+                let app = &self.apps[index];
+                !app.protected && app.kind != InstallKind::System
+            });
 
-        let mut list = widget::column![].spacing(4);
-        list = list.push(text::caption(fl!(
-            "apps-count",
-            count = (self.all_rows.len() as i64)
-        )));
+        let mut list = widget::column![].spacing(6);
+        list = list.push(
+            text::caption(fl!("apps-count", count = (self.all_rows.len() as i64)))
+                .class(cosmic::theme::Text::Color(muted_ink(&theme))),
+        );
 
         if self.all_rows.is_empty() {
-            list = list.push(text::body(self.empty_message()));
-        }
-
-        for &index in &removable {
-            list = list.push(self.row(index));
-        }
-
-        if !protected.is_empty() {
-            let count = protected.len() as i64;
-            let label = if self.show_protected {
-                fl!("hide-protected", count = count)
+            if self.loading && self.apps.is_empty() {
+                list = list.push(text::body(fl!("loading-apps")));
             } else {
-                fl!("show-protected", count = count)
-            };
-            list = list.push(
-                widget::row![button::text(label).on_press(Message::ToggleProtected)]
-                    .padding([8, 0, 8, 0]),
-            );
-            if self.show_protected {
-                for &index in &protected {
-                    list = list.push(self.row(index));
+                list = list.push(text::body(self.empty_message()));
+                let hidden_match = !self.show_protected
+                    && !self.query.trim().is_empty()
+                    && self
+                        .apps
+                        .iter()
+                        .any(|app| app.kind == InstallKind::System || app.protected);
+                if hidden_match {
+                    list = list.push(
+                        button::suggested(fl!("include-system")).on_press(Message::ToggleProtected),
+                    );
                 }
             }
         }
 
-        scrollable(list).height(Length::Fill).into()
+        for &index in &manageable {
+            list = list.push(self.row(index));
+        }
+
+        if !protected.is_empty() {
+            list = list.push(
+                widget::column![
+                    text::caption(format!("{} · {}", fl!("tag-system"), protected.len()))
+                        .class(cosmic::theme::Text::Color(muted_ink(&theme))),
+                ]
+                .padding([8, 2, 2, 2]),
+            );
+            for &index in &protected {
+                list = list.push(self.row(index));
+            }
+        }
+
+        container(scrollable(list).height(Length::Fill))
+            .padding(10)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .class(cosmic::theme::Container::custom(panel_style))
+            .into()
     }
 
     fn is_selected(&self, id: &str) -> bool {
@@ -1547,162 +2207,563 @@ impl AppManager {
     }
 
     fn maintainer_page(&self) -> Element<'_, Message> {
-        let mut content = widget::column![text::title3(fl!("nav-maintainer"))].spacing(12);
+        let mut tab_row = widget::row![].spacing(6);
+        for tab in [Tab::GitHub, Tab::Local, Tab::Hub] {
+            let item = if self.tab == tab {
+                button::suggested(tab.label()).on_press(Message::SetTab(tab))
+            } else {
+                button::text(tab.label()).on_press(Message::SetTab(tab))
+            };
+            tab_row = tab_row.push(item);
+        }
+        let body = match self.tab {
+            Tab::GitHub => self.installer_github(),
+            Tab::Local => self.installer_local(),
+            Tab::Hub => self.installer_hub(),
+        };
+        let content = widget::column![tab_row, scrollable(body).height(Length::Fill)]
+            .spacing(14)
+            .height(Length::Fill);
+        container(content.padding(14).width(Length::Fill).height(Length::Fill))
+            .class(cosmic::theme::Container::custom(panel_style))
+            .into()
+    }
+
+    fn installer_github(&self) -> Element<'_, Message> {
+        let theme = cosmic::theme::active();
+        let mut content = widget::column![].spacing(12);
         let url_input = widget::text_input(fl!("maint-url-placeholder"), &self.maint_url)
             .on_input(Message::MaintUrl)
+            .on_submit(|_| Message::LoadRepo)
             .width(Length::Fill);
         let load = if self.maint_working {
             button::standard(fl!("maint-loading"))
         } else {
-            button::standard(fl!("maint-load")).on_press(Message::LoadRepo)
+            button::suggested(fl!("maint-load")).on_press(Message::LoadRepo)
         };
         content = content.push(
             widget::row![url_input, load]
-                .spacing(12)
+                .spacing(10)
                 .align_y(Alignment::Center),
         );
-
+        let mut chips = widget::row![].spacing(6);
+        for suggestion in [
+            "BuiltByLou/app-manager",
+            "obsidianmd/obsidian-releases",
+            "localsend/localsend",
+        ] {
+            chips = chips.push(
+                button::link(suggestion).on_press(Message::MaintSuggestion(suggestion.to_owned())),
+            );
+        }
+        content = content.push(chips);
         if !self.maint_status.is_empty() {
-            content = content.push(text::body(self.maint_status.clone()));
+            content = content.push(
+                text::caption(self.maint_status.clone())
+                    .class(cosmic::theme::Text::Color(muted_ink(&theme))),
+            );
         }
 
         if let Some(release) = &self.maint_release {
-            content = content.push(text::title3(format!(
-                "{} {}",
-                fl!("maint-release"),
-                release.tag
-            )));
-            // Derive a display name from the repo URL.
-            let name = self
-                .maint_url
-                .trim_end_matches('/')
-                .rsplit('/')
-                .next()
-                .unwrap_or("App")
-                .to_owned();
-
-            let heading = widget::row![
-                widget::icon::from_name("application-x-executable").size(48),
-                widget::column![text::title3(name), text::caption(release.tag.clone())].spacing(2),
+            let title = self
+                .maint_repo
+                .as_ref()
+                .map(|repo| format!("{}/{}", repo.owner, repo.name))
+                .unwrap_or_else(|| fl!("maint-release"));
+            let mut card = widget::column![
+                widget::row![
+                    widget::icon::from_name("application-x-executable").size(44),
+                    widget::column![
+                        text::title3(title),
+                        text::caption(format!("{} · {}", fl!("maint-release"), release.tag))
+                    ]
+                    .spacing(2),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+                text::caption("Release notes"),
+                container(
+                    scrollable(text::body(release.notes.clone())).height(Length::Fixed(110.0))
+                )
+                .padding(10)
+                .width(Length::Fill)
+                .class(cosmic::theme::Container::custom(panel_style)),
             ]
-            .spacing(12)
-            .align_y(Alignment::Center);
+            .spacing(10)
+            .width(Length::Fill);
 
-            // One button per compatible asset, stacked. A wrapping row inside
-            // a shrinking card lays out with no usable width, which is what
-            // made the install buttons disappear.
-            let mut buttons = widget::column![].spacing(6).width(Length::Fill);
+            let mut assets = widget::column![].spacing(6).width(Length::Fill);
             for asset in &self.maint_assets {
-                let label = match asset.kind {
-                    AssetKind::Deb => fl!("maint-install-deb"),
-                    AssetKind::AppImage => fl!("maint-install-appimage"),
-                    AssetKind::Flatpak => fl!("maint-install-flatpak"),
-                    AssetKind::Other => continue,
-                };
-                buttons = buttons.push(
+                if asset.kind == AssetKind::Other {
+                    continue;
+                }
+                let selected = self.maint_selected_asset == Some(asset.kind);
+                let label = format!("{}  ·  {}", asset.name, format_size(asset.size));
+                let choice = if selected {
+                    button::suggested(label)
+                        .width(Length::Fill)
+                        .on_press(Message::SelectAsset(asset.kind))
+                } else {
                     button::standard(label)
                         .width(Length::Fill)
-                        .on_press(Message::InstallAsset(asset.kind)),
-                );
+                        .on_press(Message::SelectAsset(asset.kind))
+                };
+                assets = assets.push(choice);
             }
             if self.maint_assets.is_empty() {
-                buttons = buttons.push(text::body(fl!("maint-no-assets")));
+                assets = assets.push(text::body(fl!("maint-no-assets")));
             }
+            card = card.push(assets);
+            let install: Element<'_, Message> = if self.maint_working {
+                button::suggested(fl!("maint-loading"))
+                    .width(Length::Fill)
+                    .into()
+            } else if let Some(kind) = self.maint_selected_asset {
+                button::suggested(fl!("maint-install"))
+                    .width(Length::Fill)
+                    .on_press(Message::InstallAsset(kind))
+                    .into()
+            } else {
+                button::suggested(fl!("maint-install"))
+                    .width(Length::Fill)
+                    .into()
+            };
+            card = card.push(install);
+            content = content.push(
+                container(card.padding(16).width(Length::Fill))
+                    .class(cosmic::theme::Container::custom(panel_style)),
+            );
+        }
+        content.into()
+    }
 
-            let card = widget::column![heading, buttons].spacing(12);
-            content = content.push(container(card.padding(16)).width(Length::Fill));
+    fn installer_local(&self) -> Element<'_, Message> {
+        let theme = cosmic::theme::active();
+        let mut content = widget::column![].spacing(12).width(Length::Fill);
+
+        let browse: Element<'_, Message> = if self.local_busy {
+            button::suggested(fl!("browse-disk")).into()
+        } else {
+            button::suggested(fl!("browse-disk"))
+                .on_press(Message::ChooseLocalAppImage)
+                .into()
+        };
+        let drop_zone = widget::column![
+            widget::icon::from_name("document-save-symbolic").size(36),
+            text::title3(fl!("drop-title")),
+            text::caption(fl!("drop-hint")).class(cosmic::theme::Text::Color(muted_ink(&theme))),
+            browse,
+        ]
+        .spacing(8)
+        .align_x(Alignment::Center)
+        .width(Length::Fill);
+        content = content.push(
+            container(drop_zone.padding(24).width(Length::Fill))
+                .class(cosmic::theme::Container::custom(drop_zone_style)),
+        );
+
+        if !self.local_status.is_empty() {
+            content = content.push(
+                text::caption(self.local_status.clone())
+                    .class(cosmic::theme::Text::Color(muted_ink(&theme))),
+            );
         }
 
-        let local_button = if self.maint_working {
-            button::standard(fl!("maint-local-choose"))
-        } else {
-            button::standard(fl!("maint-local-choose")).on_press(Message::ChooseLocalAppImage)
-        };
-        let local = widget::column![
-            text::title3(fl!("maint-local-title")),
-            text::caption(fl!("maint-local-caption")),
-            local_button,
+        let mut recent = widget::column![
+            text::caption(fl!("recent-downloads"))
+                .class(cosmic::theme::Text::Color(muted_ink(&theme))),
         ]
-        .spacing(8);
-        content = content.push(container(local.padding(16)).width(Length::Fill));
+        .spacing(4)
+        .width(Length::Fill);
+        if self.recent_local.is_empty() {
+            recent = recent.push(text::caption(fl!("no-recent-downloads")));
+        } else {
+            for path in self.recent_local.iter().take(6) {
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.to_string_lossy().into_owned());
+                recent = recent.push(
+                    button::text(name)
+                        .width(Length::Fill)
+                        .on_press(Message::SelectLocalFile(path.clone())),
+                );
+            }
+        }
+        content = content.push(
+            container(recent.padding(12).width(Length::Fill))
+                .class(cosmic::theme::Container::custom(panel_style)),
+        );
 
-        container(content.padding(20).width(Length::Fill).height(Length::Fill)).into()
+        if let Some(plan) = &self.local_plan {
+            let meta = widget::row![
+                meta_cell(fl!("detail-package"), text::body(plan.name.clone()).into()),
+                meta_cell(
+                    fl!("detail-version"),
+                    text::body(plan.version.clone().unwrap_or_else(|| "—".to_owned())).into()
+                ),
+            ]
+            .spacing(8);
+            let meta2 = widget::row![
+                meta_cell(
+                    fl!("local-kind"),
+                    text::body(plan.kind.label().to_owned()).into()
+                ),
+                meta_cell(fl!("local-arch"), text::body(plan.arch.clone()).into()),
+            ]
+            .spacing(8);
+            let mut card = widget::column![
+                widget::row![
+                    text::title3(plan.name.clone()),
+                    widget::Space::new().width(Length::Fill),
+                    source_badge(fl!("tag-local").as_str()),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+                meta,
+                meta2,
+                widget::row![
+                    meta_cell(
+                        fl!("detail-size"),
+                        text::body(format_size(plan.size)).into()
+                    ),
+                    meta_cell(fl!("detail-source"), text::body(fl!("tag-local")).into()),
+                ]
+                .spacing(8),
+            ]
+            .spacing(8)
+            .width(Length::Fill);
+            if let Some(description) = &plan.description {
+                card = card.push(text::body(description.clone()));
+            }
+            card = card.push(
+                text::caption(format!("File: {}", plan.file_name()))
+                    .class(cosmic::theme::Text::Color(muted_ink(&theme))),
+            );
+            if let Some(appimage) = &plan.appimage {
+                card = card.push(
+                    text::caption(format!("Target: {}", appimage.target.display()))
+                        .class(cosmic::theme::Text::Color(muted_ink(&theme))),
+                );
+            }
+            let actions = widget::row![
+                if self.local_busy || !plan.kind.installable() {
+                    button::suggested(fl!("install-from-disk")).width(Length::Fill)
+                } else {
+                    button::suggested(fl!("install-from-disk"))
+                        .width(Length::Fill)
+                        .on_press(Message::ConfirmLocalPlan)
+                },
+                button::standard(fl!("cancel")).on_press(Message::DismissLocalPlan),
+            ]
+            .spacing(8);
+            card = card.push(actions);
+            content = content.push(
+                container(card.padding(16).width(Length::Fill))
+                    .class(cosmic::theme::Container::custom(panel_style)),
+            );
+        } else {
+            content = content.push(
+                text::caption(fl!("maint-local-caption"))
+                    .class(cosmic::theme::Text::Color(muted_ink(&theme))),
+            );
+        }
+        content.into()
+    }
+
+    fn installer_hub(&self) -> Element<'_, Message> {
+        let theme = cosmic::theme::active();
+        let mut content = widget::column![].spacing(12).width(Length::Fill);
+        let input = widget::text_input("Search Flathub or APT…", &self.hub_query)
+            .on_input(Message::HubQuery)
+            .on_submit(|_| Message::HubSearch)
+            .leading_icon(
+                widget::icon::from_name("system-search-symbolic")
+                    .size(16)
+                    .into(),
+            )
+            .width(Length::Fill);
+        let search: Element<'_, Message> = if self.hub_searching {
+            button::standard("Searching…").into()
+        } else {
+            button::suggested("Search")
+                .on_press(Message::HubSearch)
+                .into()
+        };
+        content = content.push(
+            widget::row![input, search]
+                .spacing(10)
+                .align_y(Alignment::Center),
+        );
+        if self.hub_searching {
+            content = content.push(
+                text::caption("Searching Flathub and APT…")
+                    .class(cosmic::theme::Text::Color(muted_ink(&theme))),
+            );
+        }
+        if let Some(error) = &self.hub_error {
+            content = content.push(
+                text::caption(error.clone()).class(cosmic::theme::Text::Color(muted_ink(&theme))),
+            );
+        }
+        if self.hub_results.is_empty() && !self.hub_searching && !self.hub_query.trim().is_empty() {
+            content = content.push(text::body("No matching apps found."));
+        }
+        if self.hub_results.is_empty() && self.hub_query.trim().is_empty() {
+            content = content.push(
+                text::body(
+                    "Search Flathub or APT for an app to install. Try gimp, vlc or obsidian.",
+                )
+                .class(cosmic::theme::Text::Color(muted_ink(&theme))),
+            );
+        }
+        for (index, result) in self.hub_results.iter().enumerate() {
+            let mut meta = format!("{}", result.source.label());
+            if let Some(version) = &result.version {
+                meta.push_str(&format!(" · {version}"));
+            }
+            let install: Element<'_, Message> = if self.hub_installing == Some(index) {
+                button::standard("Installing…").into()
+            } else if self.hub_installing.is_some() {
+                button::standard("Install").into()
+            } else {
+                button::suggested("Install")
+                    .on_press(Message::InstallHub(index))
+                    .into()
+            };
+            let card = widget::column![
+                widget::row![
+                    text::title3(result.name.clone()),
+                    widget::Space::new().width(Length::Fill),
+                    source_badge(result.source.label()),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+                text::body(result.description.clone())
+                    .class(cosmic::theme::Text::Color(muted_ink(&theme))),
+                widget::row![
+                    text::caption(format!("{} · {}", meta, result.id))
+                        .font(Font::MONOSPACE)
+                        .size(11)
+                        .class(cosmic::theme::Text::Color(muted_ink(&theme))),
+                    widget::Space::new().width(Length::Fill),
+                    install,
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            ]
+            .spacing(8)
+            .width(Length::Fill);
+            content = content.push(
+                container(card.padding(14).width(Length::Fill))
+                    .class(cosmic::theme::Container::custom(panel_style)),
+            );
+        }
+        content.into()
     }
 
     fn detail(&self, index: usize, app: &InstalledApp) -> Element<'_, Message> {
-        let mut content = widget::column![].spacing(12);
-        content = content.push(self.pane_header(fl!("details")));
+        let theme = cosmic::theme::active();
+        let managed = self.registry.get(&app.id);
+        let tag = source_tag(app, managed.is_some());
+        let locked = app.protected || app.kind == InstallKind::System;
+        let mut main = widget::column![].spacing(12).width(Length::Fill);
+        main = main.push(self.pane_header(fl!("details")));
 
         let icon_name = app
             .icon
             .clone()
             .unwrap_or_else(|| "application-x-executable".to_owned());
-        let icon: Element<'_, Message> = widget::icon::from_name(icon_name).size(64).into();
-        content = content.push(icon);
-        content = content.push(text::title2(app.name.clone()));
-        let mut fields = widget::column![].spacing(10);
-        // What is installed first, then what could be installed. Never the
-        // other way around: a linked repository must not make the app claim a
-        // version it does not have.
-        fields = fields.push(field(fl!("detail-version"), version_label(app)));
-        let managed = self.registry.get(&app.id);
-        let tag = source_tag(app, managed.is_some());
-        fields = fields.push(field(
-            fl!("detail-source"),
-            match (managed, tag) {
-                (Some(managed), _) => managed.repo.clone(),
-                (None, SourceTag::Hub) => fl!("source-hub"),
-                (None, _) => fl!("source-not-linked"),
-            },
-        ));
-        if let Some(check) = self.updates.get(&app.id) {
-            // Installed and available are both shown, so the comparison is
-            // visible even when they are equal.
-            if let Some(latest) = &check.latest {
-                fields = fields.push(field(
-                    fl!("detail-available"),
-                    version::display(latest).to_owned(),
-                ));
-            }
-            fields = fields.push(field(fl!("detail-update"), update_status_label(check)));
-        }
-        fields = fields.push(field(fl!("detail-origin"), origin_label(app.origin)));
-        fields = fields.push(field(fl!("detail-size"), format_size(app.size_bytes)));
-        if let Some(package) = &app.package {
-            fields = fields.push(field(fl!("detail-package"), package.clone()));
-        }
-        fields = fields.push(field(
-            fl!("detail-status"),
-            if app.protected {
-                fl!("status-protected")
-            } else {
-                fl!("status-removable")
-            },
-        ));
-        content = content.push(fields);
+        let icon: Element<'_, Message> = container(widget::icon::from_name(icon_name).size(56))
+            .width(56)
+            .height(56)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .class(cosmic::theme::Container::custom(panel_style))
+            .into();
+        let description = app
+            .description
+            .clone()
+            .unwrap_or_else(|| format!("{} · {}", origin_label(app.origin), app.name));
+        main = main.push(
+            widget::row![
+                icon,
+                widget::column![
+                    text::title2(app.name.clone()),
+                    text::caption(description).class(cosmic::theme::Text::Color(muted_ink(&theme))),
+                ]
+                .spacing(3)
+                .width(Length::Fill),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+        );
 
-        // The update action sits right under the version it would change, so
-        // it is never buried at the bottom of the pane.
-        if let Some(check) = self.updates.get(&app.id)
+        let kind_tag = match app.kind {
+            InstallKind::User => fl!("tag-user"),
+            InstallKind::PreInstalled => fl!("tag-preinstalled"),
+            InstallKind::System => fl!("tag-system"),
+        };
+        let source_label = match tag {
+            SourceTag::GitHub => fl!("tag-github"),
+            SourceTag::Local => fl!("tag-local"),
+            SourceTag::Hub => fl!("tag-hub"),
+            SourceTag::System => fl!("tag-system"),
+        };
+        let mut badges =
+            widget::row![kind_badge(&kind_tag, app.kind), source_badge(&source_label)].spacing(6);
+        if locked {
+            badges = badges.push(container(text("🔒 System").size(11)).padding([2, 7]).class(
+                cosmic::theme::Container::custom(|theme| {
+                    badge_style(theme, (0.937, 0.267, 0.267), (0.984, 0.443, 0.443))
+                }),
+            ));
+        }
+        main = main.push(badges);
+
+        if locked {
+            main = main.push(
+                container(
+                    widget::row![
+                        widget::icon::from_name("changes-prevent-symbolic").size(18),
+                        text::caption(fl!("core-warning")),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .padding(10)
+                .width(Length::Fill)
+                .class(cosmic::theme::Container::custom(danger_banner_style)),
+            );
+        }
+
+        let check = self.updates.get(&app.id);
+        let available = check
+            .and_then(|check| check.latest.as_deref())
+            .map(|latest| version::display(latest).to_owned())
+            .unwrap_or_else(|| "—".to_owned());
+        main = main.push(
+            widget::row![
+                meta_cell(
+                    fl!("detail-version"),
+                    text::body(version_label(app)).font(Font::MONOSPACE).into()
+                ),
+                meta_cell(
+                    fl!("detail-available"),
+                    text::body(available).font(Font::MONOSPACE).into()
+                ),
+            ]
+            .spacing(8),
+        );
+
+        let source_value: Element<'_, Message> = if let Some(managed) = managed {
+            widget::row![
+                text(managed.repo.clone())
+                    .font(Font::MONOSPACE)
+                    .size(12)
+                    .class(cosmic::theme::Text::Color(ink(&theme))),
+                widget::Space::new().width(Length::Fill),
+                button::icon(widget::icon::from_name("edit-copy-symbolic").size(14))
+                    .on_press(Message::CopySource(managed.repo.clone())),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .into()
+        } else if let Some(package) = &app.package {
+            text(package.clone())
+                .font(Font::MONOSPACE)
+                .size(12)
+                .class(cosmic::theme::Text::Color(ink(&theme)))
+                .into()
+        } else {
+            text(match tag {
+                SourceTag::Hub => fl!("source-hub"),
+                _ => fl!("source-not-linked"),
+            })
+            .size(12)
+            .into()
+        };
+        main = main.push(meta_cell(fl!("detail-source"), source_value));
+
+        let format_and_size = format!(
+            "{} · {}",
+            origin_label(app.origin).to_uppercase(),
+            format_size(app.size_bytes)
+        );
+        main = main.push(
+            widget::row![
+                meta_cell(
+                    "Package format & size".to_owned(),
+                    text::body(format_and_size).font(Font::MONOSPACE).into()
+                ),
+                meta_cell(
+                    fl!("detail-status"),
+                    text::body(if locked {
+                        fl!("status-protected")
+                    } else {
+                        fl!("status-removable")
+                    })
+                    .into()
+                ),
+            ]
+            .spacing(8),
+        );
+
+        if let Some(check) = check {
+            main = main.push(
+                text::caption(format!(
+                    "{}: {}",
+                    fl!("detail-update"),
+                    update_status_label(check)
+                ))
+                .class(cosmic::theme::Text::Color(muted_ink(&theme))),
+            );
+            if let (Some(latest), Some(managed)) = (&check.latest, managed)
+                && let Ok(repo) = Repo::parse(&managed.repo)
+            {
+                main = main.push(
+                    button::link(fl!("release-notes"))
+                        .on_press(Message::OpenUrl(repo.release_url(latest))),
+                );
+            }
+            if let Some(error) = &check.error {
+                main = main.push(
+                    text::caption(error.clone())
+                        .class(cosmic::theme::Text::Color(muted_ink(&theme))),
+                );
+            }
+        }
+
+        let mut footer = widget::column![].spacing(8).width(Length::Fill);
+        footer = footer.push(
+            button::suggested(fl!("launch"))
+                .width(Length::Fill)
+                .on_press(Message::LaunchApp(index)),
+        );
+
+        if let Some(check) = check
             && check.asset.is_some()
             && is_newer(
                 app.version.as_deref(),
                 check.latest.as_deref().unwrap_or(""),
             )
         {
-            content = content
-                .push(button::suggested(fl!("update-apply")).on_press(Message::ApplyUpdate(index)));
+            footer = footer.push(
+                button::standard(fl!("update-apply"))
+                    .width(Length::Fill)
+                    .on_press(Message::ApplyUpdate(index)),
+            );
         }
 
-        // A hub app is updated by apt or Flathub, so it has nothing to link.
-        // A GitHub app can be re-pointed; a local file can be linked to start
-        // receiving updates here.
-        let mut source_actions = widget::row![].spacing(8);
         match (tag, managed) {
             (SourceTag::Hub, _) => {
-                content = content.push(text::caption(fl!("source-hub-note")));
+                footer = footer.push(
+                    text::caption(fl!("source-hub-note"))
+                        .class(cosmic::theme::Text::Color(muted_ink(&theme))),
+                );
             }
             (SourceTag::GitHub, Some(managed)) => {
+                let mut source_actions = widget::row![].spacing(6).align_y(Alignment::Center);
                 source_actions = source_actions.push(button::link(managed.repo.clone()).on_press(
                     Message::OpenUrl(format!("https://github.com/{}", managed.repo)),
                 ));
@@ -1714,52 +2775,68 @@ impl AppManager {
                     source_actions = source_actions
                         .push(button::text(fl!("update-check")).on_press(Message::CheckApp(index)));
                 }
-                content = content.push(source_actions);
+                footer = footer.push(source_actions);
             }
             _ => {
-                content = content.push(text::caption(fl!("source-local-note")));
-                content = content.push(
-                    widget::row![
-                        button::standard(fl!("source-link")).on_press(Message::LinkSource(index))
-                    ]
-                    .spacing(8),
+                footer = footer.push(
+                    text::caption(fl!("source-local-note"))
+                        .class(cosmic::theme::Text::Color(muted_ink(&theme))),
+                );
+                footer = footer.push(
+                    button::standard(fl!("source-link")).on_press(Message::LinkSource(index)),
                 );
             }
         }
 
-        if let Some(check) = self.updates.get(&app.id) {
-            if let (Some(latest), Some(managed)) = (&check.latest, managed)
-                && let Ok(repo) = Repo::parse(&managed.repo)
-            {
-                content = content.push(
-                    button::link(fl!("release-notes"))
-                        .on_press(Message::OpenUrl(repo.release_url(latest))),
-                );
-            }
-            if let Some(error) = &check.error {
-                content = content.push(text::caption(error.clone()));
-            }
-        }
-
-        let remove = if app.protected {
-            widget::column![
-                button::destructive(fl!("remove")),
-                text::caption(fl!("remove-blocked")),
+        if locked {
+            footer = footer
+                .push(button::destructive(format!("🔒 {}", fl!("remove-app"))).width(Length::Fill));
+            footer = footer.push(
+                text::caption(fl!("remove-blocked"))
+                    .class(cosmic::theme::Text::Color(muted_ink(&theme))),
+            );
+        } else if self.detail_remove_prompt {
+            let prompt = widget::column![
+                text::body(fl!(
+                    "remove-prompt",
+                    name = app.name.clone(),
+                    size = format_size(app.size_bytes)
+                )),
+                widget::row![
+                    button::destructive(fl!("confirm-remove"))
+                        .on_press(Message::StartDetailedRemoval(index)),
+                    button::standard(fl!("cancel")).on_press(Message::DetailRemovePrompt(false)),
+                ]
+                .spacing(8),
             ]
-            .spacing(6)
+            .spacing(8)
+            .width(Length::Fill);
+            footer = footer.push(
+                container(prompt.padding(10).width(Length::Fill))
+                    .class(cosmic::theme::Container::custom(danger_banner_style)),
+            );
         } else {
-            widget::column![
-                button::destructive(fl!("remove")).on_press(Message::StartDetailedRemoval(index))
-            ]
-        };
-        content = content.push(remove);
-        content = content.push(
+            footer = footer.push(
+                button::destructive(fl!("remove-app"))
+                    .width(Length::Fill)
+                    .on_press(Message::DetailRemovePrompt(true)),
+            );
+        }
+        footer = footer.push(
             widget::checkbox(self.confirm_removals)
                 .label(fl!("ask-before-removing"))
                 .on_toggle(Message::SetConfirmRemovals),
         );
 
-        pane(scrollable(content).height(Length::Fill).into())
+        let content = widget::column![scrollable(main).height(Length::Fill), footer,]
+            .spacing(10)
+            .height(Length::Fill);
+        container(content)
+            .padding(14)
+            .width(Length::Fixed(370.0))
+            .height(Length::Fill)
+            .class(cosmic::theme::Container::custom(inspector_style))
+            .into()
     }
 
     fn pane_header(&self, title: String) -> Element<'_, Message> {
@@ -1911,62 +2988,56 @@ fn wipe(mut text: String) {
     text.clear();
 }
 
-fn centred(message: String) -> Element<'static, Message> {
-    container(text::body(message))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .align_x(Alignment::Center)
-        .align_y(Alignment::Center)
-        .into()
+fn meta_cell<'a>(label: String, value: Element<'a, Message>) -> Element<'a, Message> {
+    container(
+        widget::column![
+            text::caption(label).class(cosmic::theme::Text::Color(muted_ink(
+                &cosmic::theme::active()
+            ))),
+            value,
+        ]
+        .spacing(4)
+        .width(Length::Fill),
+    )
+    .padding(10)
+    .width(Length::Fill)
+    .class(cosmic::theme::Container::custom(panel_style))
+    .into()
 }
 
-fn pane(content: Element<'_, Message>) -> Element<'_, Message> {
-    container(content)
-        .width(Length::Fixed(320.0))
-        .height(Length::Fill)
-        .padding(16)
-        .class(cosmic::theme::Container::Card)
-        .into()
-}
-
-fn field(label: String, value: String) -> Element<'static, Message> {
-    widget::column![text::caption(label), text::body(value)]
-        .spacing(2)
-        .into()
-}
-
-/// A small pill under the app name. The classification tag uses the accent
-/// tint so the eye can separate "mine" from "part of the system" at a glance.
-fn tag_badge<'a>(label: &'a str, accent: bool) -> Element<'a, Message> {
-    let class = if accent {
-        cosmic::theme::Container::custom(|theme| {
-            let cosmic = theme.cosmic();
-            let mut background: cosmic::iced::Color = cosmic.accent.base.into();
-            background.a = 0.22;
-            cosmic::iced::widget::container::Style {
-                background: Some(cosmic::iced::Background::Color(background)),
-                border: cosmic::iced::Border {
-                    radius: cosmic.corner_radii.radius_xs.into(),
-                    ..Default::default()
-                },
-                ..Default::default()
-            }
-        })
+fn danger_banner_style(theme: &cosmic::Theme) -> container::Style {
+    let (bg, border) = if is_dark(theme) {
+        ((0.937, 0.267, 0.267, 0.12), (0.973, 0.443, 0.443, 0.35))
     } else {
-        cosmic::theme::Container::Card
+        ((0.937, 0.267, 0.267, 0.09), (0.725, 0.109, 0.109, 0.30))
     };
-    container(text::caption(label.to_owned()))
-        .padding([1, 6])
-        .class(class)
-        .into()
+    container::Style {
+        background: Some(Background::Color(Color::from_rgba(bg.0, bg.1, bg.2, bg.3))),
+        border: Border {
+            color: Color::from_rgba(border.0, border.1, border.2, border.3),
+            width: 1.0,
+            radius: 10.0.into(),
+        },
+        text_color: Some(ink(theme)),
+        ..Default::default()
+    }
 }
 
-fn kind_tag_badge<'a>(label: &'a str) -> Element<'a, Message> {
-    tag_badge(label, true)
-}
-
-fn source_tag_badge<'a>(label: &'a str) -> Element<'a, Message> {
-    tag_badge(label, false)
+fn drop_zone_style(theme: &cosmic::Theme) -> container::Style {
+    let accent_color = accent(theme);
+    container::Style {
+        background: Some(Background::Color(surface(theme, 0.05))),
+        border: Border {
+            color: Color {
+                a: 0.45,
+                ..accent_color
+            },
+            width: 1.5,
+            radius: 12.0.into(),
+        },
+        text_color: Some(ink(theme)),
+        ..Default::default()
+    }
 }
 
 /// One app row with its three-dot menu. The row itself is not clickable:
@@ -1978,6 +3049,7 @@ fn source_tag_badge<'a>(label: &'a str) -> Element<'a, Message> {
 /// load so a redraw does not format text or look anything up.
 struct RowView<'a> {
     subtitle: &'a str,
+    kind: InstallKind,
     kind_tag: &'a str,
     source_tag: &'a str,
     icon: widget::icon::Handle,
@@ -1987,9 +3059,35 @@ struct RowView<'a> {
     update_latest: Option<&'a str>,
 }
 
+fn kind_badge(label: &str, kind: InstallKind) -> Element<'static, Message> {
+    let class = match kind {
+        InstallKind::User => cosmic::theme::Container::custom(|theme| {
+            badge_style(theme, (0.231, 0.510, 0.965), (0.376, 0.647, 0.980))
+        }),
+        InstallKind::PreInstalled => cosmic::theme::Container::custom(|theme| {
+            badge_style(theme, (0.961, 0.620, 0.043), (0.984, 0.749, 0.141))
+        }),
+        InstallKind::System => cosmic::theme::Container::custom(|theme| {
+            badge_style(theme, (0.937, 0.267, 0.267), (0.973, 0.443, 0.443))
+        }),
+    };
+    container(text(label.to_owned()).size(11))
+        .padding([2, 7])
+        .class(class)
+        .into()
+}
+
+fn source_badge(label: &str) -> Element<'static, Message> {
+    container(text(label.to_owned()).size(11))
+        .padding([2, 7])
+        .class(cosmic::theme::Container::custom(neutral_badge_style))
+        .into()
+}
+
 fn app_row<'a>(app: &'a InstalledApp, view: RowView<'a>, index: usize) -> Element<'a, Message> {
     let RowView {
         subtitle,
+        kind,
         kind_tag,
         source_tag,
         icon,
@@ -1997,16 +3095,31 @@ fn app_row<'a>(app: &'a InstalledApp, view: RowView<'a>, index: usize) -> Elemen
         menu_open,
         update_latest,
     } = view;
-    let icon = widget::icon::icon(icon).size(32);
+    let theme = cosmic::theme::active();
+    let dimmed = app.protected || app.kind == InstallKind::System;
+    let icon: Element<'a, Message> = container(widget::icon::icon(icon).size(24))
+        .padding(7)
+        .class(cosmic::theme::Container::custom(|theme| container::Style {
+            background: Some(Background::Color(surface(theme, 0.08))),
+            border: Border {
+                radius: 10.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }))
+        .into();
 
-    let title = text(app.name.as_str()).size(15);
-    let subtitle = text(subtitle).size(12);
-    let tags = widget::row![kind_tag_badge(kind_tag), source_tag_badge(source_tag)]
+    let title = text(app.name.as_str()).size(14);
+    let subtitle = text(subtitle)
+        .size(11)
+        .font(Font::MONOSPACE)
+        .class(cosmic::theme::Text::Color(muted_ink(&theme)));
+    let tags = widget::row![kind_badge(kind_tag, kind), source_badge(source_tag)]
         .spacing(4)
         .align_y(Alignment::Center);
 
     let labels = widget::column![title, subtitle, tags]
-        .spacing(2)
+        .spacing(3)
         .width(Length::Fill);
 
     let mut row = widget::row![icon, labels]
@@ -2014,17 +3127,30 @@ fn app_row<'a>(app: &'a InstalledApp, view: RowView<'a>, index: usize) -> Elemen
         .align_y(Alignment::Center);
     if app.protected {
         row = row.push(widget::icon::from_name("changes-prevent-symbolic").size(16));
-    }
-    if let Some(latest) = update_latest {
+    } else if let Some(latest) = update_latest {
         row = row.push(
             container(text::caption(format!(
                 "{} · {}",
                 fl!("update-badge"),
                 version::display(latest)
             )))
-            .padding([2, 8])
-            .class(cosmic::theme::Container::Card),
+            .padding([3, 8])
+            .class(cosmic::theme::Container::custom(|theme| {
+                badge_style(theme, (0.231, 0.510, 0.965), (0.376, 0.647, 0.980))
+            })),
         );
+    } else {
+        let dot: Element<'a, Message> = container(widget::Space::new().width(8).height(8))
+            .class(cosmic::theme::Container::custom(|_| container::Style {
+                background: Some(Background::Color(Color::from_rgb(0.133, 0.773, 0.369))),
+                border: Border {
+                    radius: 4.0.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }))
+            .into();
+        row = row.push(dot);
     }
 
     let menu_icon = button::icon(widget::icon::from_name("open-menu-symbolic").size(16))
@@ -2040,28 +3166,12 @@ fn app_row<'a>(app: &'a InstalledApp, view: RowView<'a>, index: usize) -> Elemen
     };
     row = row.push(menu_button);
 
-    let style = if selected {
-        cosmic::theme::Container::custom(|theme| {
-            let cosmic = theme.cosmic();
-            let mut background: cosmic::iced::Color = cosmic.accent.base.into();
-            background.a = 0.20;
-            cosmic::iced::widget::container::Style {
-                background: Some(cosmic::iced::Background::Color(background)),
-                border: cosmic::iced::Border {
-                    radius: cosmic.corner_radii.radius_s.into(),
-                    ..Default::default()
-                },
-                ..Default::default()
-            }
-        })
-    } else {
-        cosmic::theme::Container::Transparent
-    };
-
     let row: Element<'a, Message> = container(row)
-        .padding(8)
+        .padding([8, 10])
         .width(Length::Fill)
-        .class(style)
+        .class(cosmic::theme::Container::custom(move |theme| {
+            row_style(theme, selected, dimmed)
+        }))
         .into();
 
     // Clicking the row opens its details. The three-dot menu sits inside this
@@ -2174,22 +3284,109 @@ fn home_dir() -> std::path::PathBuf {
         .unwrap_or_default()
 }
 
-async fn choose_appimage() -> Result<Option<PathBuf>, String> {
-    use cosmic::dialog::file_chooser::{self, FileFilter, open};
-    let dialog = open::Dialog::new().title(fl!("maint-local-choose")).filter(
-        FileFilter::new(&fl!("maint-local-filter"))
-            .glob("*.AppImage")
-            .glob("*.appimage"),
-    );
-    match dialog.open_file().await {
-        Ok(response) => response
-            .url()
-            .to_file_path()
-            .map(Some)
-            .map_err(|()| "the selected file is not a local path".to_owned()),
-        Err(file_chooser::Error::Cancelled) => Ok(None),
-        Err(error) => Err(format!("could not open the file chooser: {error}")),
+fn theme_for(mode: prefs::ThemeMode) -> cosmic::Theme {
+    match mode {
+        prefs::ThemeMode::Dark => cosmic::Theme::dark(),
+        prefs::ThemeMode::Light => cosmic::Theme::light(),
     }
+}
+
+fn focus_search() -> Task<Message> {
+    cosmic::widget::text_input::focus::<Message>(widget::Id::new(SEARCH_INPUT_ID))
+        .map(cosmic::Action::App)
+}
+
+fn install_local_plan(plan: local::LocalPlan) -> Result<String, String> {
+    match plan.kind {
+        local::LocalKind::Deb => {
+            install_deb(&plan.path)?;
+            Ok(format!("Installed {} from disk", plan.name))
+        }
+        local::LocalKind::Flatpak => {
+            let id = install_flatpak(&plan.path)?;
+            Ok(format!("Installed {id} from disk"))
+        }
+        local::LocalKind::FlatpakRef => {
+            install_flatpak_ref(&plan.path)?;
+            Ok(format!("Installed {} from disk", plan.name))
+        }
+        local::LocalKind::AppImage => {
+            Err("AppImage files are installed through the launcher flow.".to_owned())
+        }
+        local::LocalKind::Archive => Err("Archives cannot be installed directly.".to_owned()),
+    }
+}
+
+fn install_hub(result: local::HubResult) -> Result<String, String> {
+    match result.source {
+        local::HubSource::Apt => {
+            install_apt_package(&result.id)?;
+            Ok(format!("Installed {}", result.name))
+        }
+        local::HubSource::Flathub => {
+            install_flatpak_id(&result.id)?;
+            Ok(format!("Installed {}", result.name))
+        }
+    }
+}
+
+fn launch_app(app: &InstalledApp) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let command = if let Some(exec) = app.exec.as_deref().filter(|exec| !exec.trim().is_empty()) {
+        let cleaned = exec
+            .split_whitespace()
+            .filter(|word| !(word.len() == 2 && word.starts_with('%')))
+            .collect::<Vec<_>>()
+            .join(" ");
+        if cleaned.trim().is_empty() {
+            return Err(format!("No launch command for {}.", app.name));
+        }
+        Command::new("sh")
+            .arg("-c")
+            .arg(cleaned)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    } else if let Some(path) = appimage_path(app) {
+        Command::new(path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    } else {
+        return Err(format!("No launch command for {}.", app.name));
+    };
+    command
+        .map(|_| ())
+        .map_err(|error| format!("Could not launch {}: {error}", app.name))
+}
+
+fn copy_to_clipboard(value: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    for (program, args) in [
+        ("wl-copy", Vec::<&str>::new()),
+        ("xclip", vec!["-selection", "clipboard"]),
+        ("xsel", vec!["--clipboard", "--input"]),
+    ] {
+        let Ok(mut child) = Command::new(program)
+            .args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            continue;
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(value.as_bytes());
+        }
+        if child.wait().map(|status| status.success()).unwrap_or(false) {
+            return Ok(());
+        }
+    }
+    Err("no clipboard helper is available".to_owned())
 }
 
 /// Checks every registered source, in order. A failed repository is reported

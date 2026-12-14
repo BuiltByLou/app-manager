@@ -26,6 +26,8 @@ pub enum InstallKind {
 pub struct App {
     pub id: String,
     pub name: String,
+    /// Short description from the desktop entry, when the app ships one.
+    pub description: Option<String>,
     pub version: Option<String>,
     pub icon: Option<String>,
     pub origin: Origin,
@@ -38,6 +40,8 @@ pub struct App {
     pub protected: bool,
     pub size_bytes: u64,
     pub package: Option<String>,
+    /// Command used to launch the app, without desktop field codes.
+    pub exec: Option<String>,
 }
 
 pub struct DesktopFile {
@@ -82,9 +86,11 @@ pub fn build_inventory(probe: &impl SystemProbe) -> Vec<App> {
         if !seen_ids.insert(id.clone()) {
             continue;
         }
+        let exec = Some(format!("flatpak run {}", flatpak.id));
         apps.push(App {
             id,
             name: flatpak.name,
+            description: None,
             version: Some(flatpak.version),
             icon: flatpak.icon.clone(),
             origin: Origin::Flatpak,
@@ -97,6 +103,7 @@ pub fn build_inventory(probe: &impl SystemProbe) -> Vec<App> {
             protected: false,
             size_bytes: flatpak.size_bytes,
             package: Some(flatpak.id),
+            exec,
         });
     }
 
@@ -113,6 +120,7 @@ pub fn build_inventory(probe: &impl SystemProbe) -> Vec<App> {
         apps.push(App {
             id,
             name,
+            description: None,
             version: crate::version::version_from_filename(&path),
             icon,
             origin: Origin::AppImage,
@@ -121,6 +129,7 @@ pub fn build_inventory(probe: &impl SystemProbe) -> Vec<App> {
             protected: false,
             size_bytes: 0,
             package: None,
+            exec: None,
         });
     }
 
@@ -174,6 +183,7 @@ pub fn build_inventory(probe: &impl SystemProbe) -> Vec<App> {
         apps.push(App {
             id,
             name: entry.name,
+            description: entry.comment,
             version: Some(package.version.clone()),
             icon: entry.icon,
             origin: Origin::Apt,
@@ -188,6 +198,7 @@ pub fn build_inventory(probe: &impl SystemProbe) -> Vec<App> {
             protected: is_protected(package, &desktop),
             size_bytes: package.installed_size_kib * 1024,
             package: Some(package.name.clone()),
+            exec: Some(entry.exec),
         });
     }
 

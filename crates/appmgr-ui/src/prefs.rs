@@ -7,12 +7,29 @@ use std::path::{Path, PathBuf};
 pub struct Preferences {
     /// Ask before removing an app from the three-dot menu.
     pub confirm_removals: bool,
+    pub theme: ThemeMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThemeMode {
+    Dark,
+    Light,
+}
+
+impl ThemeMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
 }
 
 impl Default for Preferences {
     fn default() -> Self {
         Self {
             confirm_removals: true,
+            theme: ThemeMode::Dark,
         }
     }
 }
@@ -37,8 +54,14 @@ impl Preferences {
             let Some((key, value)) = line.split_once('=') else {
                 continue;
             };
-            if key.trim() == "confirm-removals" {
-                preferences.confirm_removals = value.trim() != "false";
+            match key.trim() {
+                "confirm-removals" => preferences.confirm_removals = value.trim() != "false",
+                "theme" => {
+                    if value.trim() == "light" {
+                        preferences.theme = ThemeMode::Light;
+                    }
+                }
+                _ => {}
             }
         }
         preferences
@@ -49,12 +72,13 @@ impl Preferences {
             std::fs::create_dir_all(parent)?;
         }
         let text = format!(
-            "confirm-removals = {}\n",
+            "confirm-removals = {}\ntheme = {}\n",
             if self.confirm_removals {
                 "true"
             } else {
                 "false"
-            }
+            },
+            self.theme.as_str()
         );
         std::fs::write(path, text)
     }
@@ -93,6 +117,7 @@ mod tests {
         let path = temp("roundtrip").join("preferences");
         let preferences = Preferences {
             confirm_removals: false,
+            theme: ThemeMode::Light,
         };
         preferences.save_to(&path).unwrap();
         assert_eq!(Preferences::load_from(&path), preferences);

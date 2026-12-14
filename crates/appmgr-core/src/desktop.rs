@@ -1,6 +1,7 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesktopEntry {
     pub name: String,
+    pub comment: Option<String>,
     pub exec: String,
     pub icon: Option<String>,
 }
@@ -8,6 +9,7 @@ pub struct DesktopEntry {
 pub fn parse_desktop_entry(text: &str) -> Option<DesktopEntry> {
     let mut in_entry = false;
     let mut name = None;
+    let mut comment = None;
     let mut exec = None;
     let mut icon = None;
     let mut kind = None;
@@ -31,6 +33,11 @@ pub fn parse_desktop_entry(text: &str) -> Option<DesktopEntry> {
         let value = value.trim();
         match key.trim() {
             "Name" => name = Some(value.to_owned()),
+            "Comment" => {
+                if !value.is_empty() {
+                    comment = Some(value.to_owned());
+                }
+            }
             "Exec" => exec = Some(value.to_owned()),
             "Icon" => icon = Some(value.to_owned()),
             "Type" => kind = Some(value.to_owned()),
@@ -48,6 +55,7 @@ pub fn parse_desktop_entry(text: &str) -> Option<DesktopEntry> {
 
     Some(DesktopEntry {
         name: name?,
+        comment,
         exec: strip_field_codes(&exec?),
         icon,
     })

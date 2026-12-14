@@ -51,6 +51,36 @@ pub fn install_flatpak(path: &Path) -> Result<String, String> {
         .ok_or_else(|| "flatpak finished without reporting which app it installed".to_owned())
 }
 
+/// Installs or updates a Flatpak from a local `.flatpakref` file.
+pub fn install_flatpak_ref(path: &Path) -> Result<String, String> {
+    let output = run_sudo_output(&[
+        "flatpak",
+        "install",
+        "--from",
+        "--assumeyes",
+        "--noninteractive",
+        &path.to_string_lossy(),
+    ])?;
+    Ok(output)
+}
+
+/// Installs an APT package by name from the configured repositories.
+pub fn install_apt_package(name: &str) -> Result<(), String> {
+    run_sudo(&["apt-get", "install", "-y", name])
+}
+
+/// Installs a Flatpak app id from Flathub.
+pub fn install_flatpak_id(id: &str) -> Result<String, String> {
+    run_sudo_output(&[
+        "flatpak",
+        "install",
+        "--assumeyes",
+        "--noninteractive",
+        "flathub",
+        id,
+    ])
+}
+
 /// Reads the `Package:` field from a `.deb` without installing it.
 pub fn deb_package_name(path: &Path) -> Result<String, String> {
     let output = std::process::Command::new("dpkg-deb")

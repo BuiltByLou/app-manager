@@ -285,6 +285,7 @@ mod tests {
         App {
             id: format!("{origin:?}:{name}"),
             name: name.to_owned(),
+            description: None,
             version: None,
             icon: None,
             origin,
@@ -293,6 +294,7 @@ mod tests {
             protected: false,
             size_bytes: 0,
             package: Some(package.to_owned()),
+            exec: None,
         }
     }
 
