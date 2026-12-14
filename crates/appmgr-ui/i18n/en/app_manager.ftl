@@ -5,7 +5,7 @@ app-title = App Manager
 
 nav-user = User Installed
 nav-system = System Installed
-nav-maintainer = Install from GitHub
+nav-maintainer = Install apps
 nav-apps = Installed apps
 
 tag-all = All
@@ -32,6 +32,18 @@ maint-install-deb = Install .deb
 maint-install-appimage = Install .AppImage
 maint-install-flatpak = Install .flatpak
 maint-no-assets = This release has no installable build for this machine.
+maint-local-title = Install from a file
+maint-local-caption = Choose an AppImage you already have. It is copied to ~/Applications and added to the launcher.
+maint-local-choose = Choose AppImage…
+maint-local-filter = AppImage
+maint-local-reading = Reading the AppImage…
+maint-local-installing = Installing { $name }…
+maint-local-installed = { $name } was installed.
+maint-local-confirm-body = { $name } will be installed at { $path }.
+maint-local-replace-title = Replace installed app
+maint-local-replace-body = { $name } is already installed at { $path }. Replace it with the selected file?
+maint-local-replace = Replace
+maint-local-cancel = Cancel
 
 apps-count = { $count ->
     [one] { $count } app

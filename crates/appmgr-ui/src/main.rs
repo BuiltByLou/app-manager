@@ -7,6 +7,7 @@ use cosmic::iced::{Alignment, Length, Size};
 use cosmic::widget::{self, button, container, scrollable, text};
 use cosmic::{Application, Element};
 
+use appmgr_core::appimage::{LocalAppImageInstall, commit_local_appimage, inspect_local_appimage};
 use appmgr_core::inventory::{App as InstalledApp, InstallKind, Origin, build_inventory};
 use appmgr_core::leftovers::{Leftover, append_history, find_leftovers, trash_paths};
 use appmgr_core::github::{Asset, AssetKind, Repo, Release, fetch_latest, installable_assets};
@@ -23,6 +24,7 @@ use appmgr_core::updates::{UpdateCheck, UpdateStatus, evaluate, is_newer};
 use appmgr_core::version;
 use prefs::Preferences;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use view_model::{SourceTag, format_size, source_tag, visible_rows};
 
 const APP_ID: &str = "io.github.builtbylou.app_manager";
@@ -93,6 +95,10 @@ enum Dialog {
     UpdateFailed {
         error: String,
     },
+    /// Confirms replacing an AppImage that already lives in ~/Applications.
+    LocalAppImage {
+        plan: LocalAppImageInstall,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -138,6 +144,11 @@ pub enum Message {
     RepoLoaded(Result<(Repo, Release), String>),
     InstallAsset(AssetKind),
     AssetInstalled(Result<String, String>),
+    ChooseLocalAppImage,
+    LocalAppImageChosen(Result<Option<PathBuf>, String>),
+    LocalAppImageInspected(Result<LocalAppImageInstall, String>),
+    ConfirmLocalAppImage,
+    LocalAppImageInstalled(Result<PathBuf, String>),
     CheckUpdates,
     CheckApp(usize),
     UpdatesChecked(Vec<(String, UpdateCheck)>),
@@ -650,6 +661,89 @@ impl Application for AppManager {
                     }
                 }
             }
+            Message::ChooseLocalAppImage => {
+                if self.maint_working {
+                    return Task::none();
+                }
+                self.maint_working = true;
+                self.maint_status.clear();
+                Task::perform(choose_appimage(), |result| {
+                    cosmic::Action::App(Message::LocalAppImageChosen(result))
+                })
+            }
+            Message::LocalAppImageChosen(result) => match result {
+                Ok(None) => {
+                    self.maint_working = false;
+                    Task::none()
+                }
+                Ok(Some(path)) => {
+                    self.maint_status = fl!("maint-local-reading");
+                    Task::perform(
+                        async move { inspect_local_appimage(&path) },
+                        |result| cosmic::Action::App(Message::LocalAppImageInspected(result)),
+                    )
+                }
+                Err(error) => {
+                    self.maint_working = false;
+                    self.maint_status = error;
+                    Task::none()
+                }
+            },
+            Message::LocalAppImageInspected(result) => match result {
+                Ok(plan) => {
+                    self.maint_working = false;
+                    if plan.target.exists() {
+                        self.dialog = Some(Dialog::LocalAppImage { plan });
+                        Task::none()
+                    } else {
+                        self.start_local_commit(plan)
+                    }
+                }
+                Err(error) => {
+                    self.maint_working = false;
+                    self.maint_status = error;
+                    Task::none()
+                }
+            },
+            Message::ConfirmLocalAppImage => match self.dialog.take() {
+                Some(Dialog::LocalAppImage { plan }) => self.start_local_commit(plan),
+                other => {
+                    self.dialog = other;
+                    Task::none()
+                }
+            },
+            Message::LocalAppImageInstalled(result) => {
+                self.maint_working = false;
+                match result {
+                    Ok(path) => {
+                        let name = path
+                            .file_stem()
+                            .and_then(|stem| stem.to_str())
+                            .unwrap_or("AppImage")
+                            .to_owned();
+                        self.maint_status = fl!("maint-local-installed", name = name);
+                        // A local install is not owned by a GitHub source
+                        // anymore. Drop a stale link if one existed.
+                        let id = format!("appimage:{}", path.display());
+                        let mut registry = Registry::load();
+                        if registry.remove(&id).is_some()
+                            && let Err(error) = registry.save()
+                        {
+                            self.maint_status = format!(
+                                "{} (the source could not be saved: {error})",
+                                self.maint_status
+                            );
+                        }
+                        self.registry = Registry::load();
+                        self.loading = true;
+                        load_inventory()
+                    }
+                    Err(error) => {
+                        self.maint_status = error;
+                        Task::none()
+                    }
+                }
+            }
             Message::CheckUpdates => {
                 let entries = self.managed_entries();
                 if entries.is_empty() {
@@ -1060,6 +1154,15 @@ impl AppManager {
         self.dialog = None;
     }
 
+    fn start_local_commit(&mut self, plan: LocalAppImageInstall) -> Task<Message> {
+        self.maint_working = true;
+        self.maint_status = fl!("maint-local-installing", name = plan.name.clone());
+        Task::perform(
+            async move { commit_local_appimage(plan) },
+            |result| cosmic::Action::App(Message::LocalAppImageInstalled(result)),
+        )
+    }
+
     fn start_keepalive(&mut self) {
         if !self.keepalive_started {
             self.keepalive_started = true;
@@ -1407,6 +1510,41 @@ impl AppManager {
                         button::standard(fl!("remove-close")).on_press(Message::CancelDialog),
                     );
             }
+            Dialog::LocalAppImage { plan } => {
+                let exists = plan.target.exists();
+                let path = plan.target.display().to_string();
+                window = window
+                    .title(if exists {
+                        fl!("maint-local-replace-title")
+                    } else {
+                        fl!("maint-local-title")
+                    })
+                    .body(if exists {
+                        fl!(
+                            "maint-local-replace-body",
+                            name = plan.name.clone(),
+                            path = path
+                        )
+                    } else {
+                        fl!(
+                            "maint-local-confirm-body",
+                            name = plan.name.clone(),
+                            path = path
+                        )
+                    })
+                    .primary_action(
+                        button::suggested(if exists {
+                            fl!("maint-local-replace")
+                        } else {
+                            fl!("maint-install")
+                        })
+                        .on_press(Message::ConfirmLocalAppImage),
+                    )
+                    .secondary_action(
+                        button::standard(fl!("maint-local-cancel"))
+                            .on_press(Message::CancelDialog),
+                    );
+            }
         }
 
         Some(window.into())
@@ -1470,6 +1608,20 @@ impl AppManager {
             let card = widget::column![heading, buttons].spacing(12);
             content = content.push(container(card.padding(16)).width(Length::Fill));
         }
+
+        let local_button = if self.maint_working {
+            button::standard(fl!("maint-local-choose"))
+        } else {
+            button::standard(fl!("maint-local-choose"))
+                .on_press(Message::ChooseLocalAppImage)
+        };
+        let local = widget::column![
+            text::title3(fl!("maint-local-title")),
+            text::caption(fl!("maint-local-caption")),
+            local_button,
+        ]
+        .spacing(8);
+        content = content.push(container(local.padding(16)).width(Length::Fill));
 
         container(content.padding(20).width(Length::Fill).height(Length::Fill)).into()
     }
@@ -2017,6 +2169,26 @@ fn home_dir() -> std::path::PathBuf {
     std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
         .unwrap_or_default()
+}
+
+async fn choose_appimage() -> Result<Option<PathBuf>, String> {
+    use cosmic::dialog::file_chooser::{self, FileFilter, open};
+    let dialog = open::Dialog::new()
+        .title(fl!("maint-local-choose"))
+        .filter(
+            FileFilter::new(&fl!("maint-local-filter"))
+                .glob("*.AppImage")
+                .glob("*.appimage"),
+        );
+    match dialog.open_file().await {
+        Ok(response) => response
+            .url()
+            .to_file_path()
+            .map(Some)
+            .map_err(|()| "the selected file is not a local path".to_owned()),
+        Err(file_chooser::Error::Cancelled) => Ok(None),
+        Err(error) => Err(format!("could not open the file chooser: {error}")),
+    }
 }
 
 /// Checks every registered source, in order. A failed repository is reported
