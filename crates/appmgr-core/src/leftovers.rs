@@ -27,14 +27,23 @@ pub struct Leftover {
 /// that needle followed by a separator.
 pub fn find_leftovers(app: &App, home: &Path) -> Vec<Leftover> {
     let mut needles: Vec<String> = Vec::new();
-    push_needle(&mut needles, &app.name);
-    if let Some(package) = &app.package {
-        push_needle(&mut needles, package);
-    }
-    if let Some(stripped) = app.id.strip_prefix("appimage:")
-        && let Some(name) = Path::new(stripped).file_name()
-    {
-        push_needle(&mut needles, &name.to_string_lossy());
+    if app.origin == crate::inventory::Origin::AppImage {
+        // Only the AppImage's own basename belongs to it. Splitting a name
+        // like "COSMIC Files" into "cosmic" would flag unrelated directories
+        // such as ~/.config/cosmic.
+        if let Some(stripped) = app.id.strip_prefix("appimage:")
+            && let Some(name) = Path::new(stripped).file_name()
+        {
+            let needle = name.to_string_lossy().to_lowercase();
+            if !needle.is_empty() {
+                needles.push(needle);
+            }
+        }
+    } else {
+        push_needle(&mut needles, &app.name);
+        if let Some(package) = &app.package {
+            push_needle(&mut needles, package);
+        }
     }
     // Flatpak id is already in `package` for Flatpak apps, but the id also
     // contains dots that map to a directory name in some setups.
@@ -182,8 +191,8 @@ fn find_appimage_integration(image_path: &str, home: &Path) -> Vec<Leftover> {
         }
     }
 
-    // Icons: search ~/.local/share/icons for files whose name contains the
-    // AppImage basename stem.
+    // Icons: search ~/.local/share/icons for an icon named after the
+    // AppImage basename stem, optionally followed by a dotted suffix.
     let stem = Path::new(image_path)
         .file_stem()
         .map(|s| s.to_string_lossy().to_lowercase())
@@ -200,13 +209,14 @@ fn collect_icons(root: &Path, stem: &str, leftovers: &mut Vec<Leftover>) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
     };
+    let stem = stem.to_lowercase();
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            collect_icons(&path, stem, leftovers);
+            collect_icons(&path, &stem, leftovers);
         } else {
             let name = entry.file_name().to_string_lossy().to_lowercase();
-            if name.contains(stem) {
+            if name == stem || name.starts_with(&format!("{stem}.")) {
                 leftovers.push(Leftover {
                     path: path.to_string_lossy().to_string(),
                     kind: LeftoverKind::Icon,
@@ -339,6 +349,49 @@ mod tests {
         let leftovers = find_leftovers(&a, &home);
         assert!(leftovers.iter().any(|l| l.kind == LeftoverKind::DesktopEntry));
         assert!(leftovers.iter().any(|l| l.kind == LeftoverKind::Icon));
+    }
+
+    #[test]
+    fn appimage_name_does_not_flag_unrelated_config_or_icons() {
+        let home = temp_home("appimage-precise");
+        let image = "/home/ed/Applications/COSMIC Files.AppImage";
+        fs::create_dir_all(home.join(".config").join("cosmic")).unwrap();
+        let icons_root = home.join(".local/share/icons");
+        fs::create_dir_all(&icons_root).unwrap();
+        fs::write(icons_root.join("other-cosmic.png"), b"").unwrap();
+
+        let mut a = app("COSMIC Files", "", Origin::AppImage);
+        a.id = format!("appimage:{image}");
+        let leftovers = find_leftovers(&a, &home);
+        assert!(leftovers.is_empty(), "unexpected leftovers: {leftovers:?}");
+    }
+
+    #[test]
+    fn finds_appimage_desktop_and_icon_with_exact_stem() {
+        let home = temp_home("appimage-exact");
+        let image = "/home/ed/Applications/COSMIC Files.AppImage";
+        let apps_dir = home.join(".local/share/applications");
+        fs::create_dir_all(&apps_dir).unwrap();
+        fs::write(
+            apps_dir.join("cosmic-files.desktop"),
+            format!("Exec=\"{image}\"\n"),
+        )
+        .unwrap();
+        let icons_root = home.join(".local/share/icons");
+        fs::create_dir_all(&icons_root).unwrap();
+        fs::write(icons_root.join("COSMIC Files.png"), b"").unwrap();
+
+        let mut a = app("COSMIC Files", "", Origin::AppImage);
+        a.id = format!("appimage:{image}");
+        let leftovers = find_leftovers(&a, &home);
+        assert!(
+            leftovers.iter().any(|l| l.kind == LeftoverKind::DesktopEntry),
+            "desktop entry not found: {leftovers:?}"
+        );
+        assert!(
+            leftovers.iter().any(|l| l.kind == LeftoverKind::Icon),
+            "icon not found: {leftovers:?}"
+        );
     }
 
     #[test]

@@ -2224,8 +2224,31 @@ fn check_entry(managed: &ManagedApp) -> UpdateCheck {
 }
 
 /// Downloads and installs a release asset, and records where it came from.
+/// A stable GitHub destination may only be replaced when the registry says
+/// this repository already owns it. A local AppImage at the same path is not
+/// ours to overwrite.
+fn github_destination_is_free(registry: &Registry, repo: &Repo, target: &std::path::Path) -> bool {
+    if !target.exists() {
+        return true;
+    }
+    let id = format!("appimage:{}", target.display());
+    registry
+        .get(&id)
+        .is_some_and(|managed| managed.repo == repo.slug())
+}
+
 fn install_asset(repo: &Repo, release: &Release, asset: &Asset) -> Result<String, String> {
     let destination = cache_dir().join(&asset.name);
+    let mut registry = Registry::load();
+    if asset.kind == AssetKind::AppImage {
+        let target = stable_appimage_path(&repo.name);
+        if !github_destination_is_free(&registry, repo, &target) {
+            return Err(format!(
+                "{} already exists and is not managed by this repository",
+                target.display()
+            ));
+        }
+    }
     let outcome = (|| -> Result<(String, ManagedApp), String> {
         download(&asset.url, &destination)?;
         let (id, package, path) = match asset.kind {
@@ -2263,7 +2286,6 @@ fn install_asset(repo: &Repo, release: &Release, asset: &Asset) -> Result<String
     let _ = std::fs::remove_file(&destination);
     let (id, managed) = outcome?;
 
-    let mut registry = Registry::load();
     registry.insert(id, managed);
     let note = match registry.save() {
         Ok(()) => String::new(),
