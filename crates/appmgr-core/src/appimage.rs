@@ -1,7 +1,8 @@
 //! Local AppImage installs: read the desktop entry and icon an AppImage
 //! carries, then integrate it for the current user.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BundledDesktop {
@@ -249,6 +250,348 @@ fn with_semicolon(value: &str) -> String {
     }
 }
 
+#[derive(Debug)]
+struct Staging {
+    dir: PathBuf,
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalAppImageInstall {
+    pub name: String,
+    pub target: PathBuf,
+    pub desktop: BundledDesktop,
+    pub icon_source: Option<PathBuf>,
+    pub source: PathBuf,
+    pub staged_image: PathBuf,
+    staging: Arc<Staging>,
+}
+
+impl LocalAppImageInstall {
+    /// The staging directory is kept alive by an `Arc`, so cloning the plan
+    /// (as the UI message does) never removes it while another copy uses it.
+    pub fn staging_dir(&self) -> &Path {
+        &self.staging.dir
+    }
+}
+
+pub fn inspect_local_appimage(source: &Path) -> Result<LocalAppImageInstall, String> {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    inspect_local_appimage_in(source, &home)
+}
+
+fn inspect_local_appimage_in(
+    source: &Path,
+    home: &Path,
+) -> Result<LocalAppImageInstall, String> {
+    let cache = home.join(".cache/app-manager/downloads");
+    let mut plan = prepare_appimage_in(source, &cache)?;
+    plan.target = stable_local_target(home, &plan.name);
+    Ok(plan)
+}
+
+/// Used by the GitHub flow, which already knows the destination path.
+pub(crate) fn prepare_appimage_into(
+    source: &Path,
+    target: &Path,
+) -> Result<LocalAppImageInstall, String> {
+    let mut plan = prepare_appimage_in(source, &cache_dir())?;
+    plan.target = target.to_path_buf();
+    Ok(plan)
+}
+
+fn prepare_appimage_in(
+    source: &Path,
+    cache: &Path,
+) -> Result<LocalAppImageInstall, String> {
+    let metadata = std::fs::metadata(source)
+        .map_err(|error| format!("could not read {}: {error}", source.display()))?;
+    if !metadata.is_file() {
+        return Err(format!("{} is not a file", source.display()));
+    }
+    let is_appimage = source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("appimage"));
+    if !is_appimage {
+        return Err(format!("{} is not an AppImage file", source.display()));
+    }
+
+    sweep_stale_staging_in(cache);
+    std::fs::create_dir_all(cache)
+        .map_err(|error| format!("could not create {}: {error}", cache.display()))?;
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    let dir = cache.join(format!("staging-{}-{unique}", std::process::id()));
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
+    let staging = Arc::new(Staging { dir: dir.clone() });
+    let staged_image = dir.join("payload.AppImage");
+
+    std::fs::copy(source, &staged_image)
+        .map_err(|error| format!("could not copy {}: {error}", source.display()))?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&staged_image, std::fs::Permissions::from_mode(0o755))
+        .map_err(|error| format!("could not make {} executable: {error}", staged_image.display()))?;
+
+    let output = std::process::Command::new(&staged_image)
+        .arg("--appimage-extract")
+        .current_dir(&dir)
+        .output()
+        .map_err(|error| format!("could not run {}: {error}", staged_image.display()))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let last = stderr.lines().rev().find(|line| !line.trim().is_empty());
+        let detail = last.map(str::trim).unwrap_or("no error output");
+        return Err(format!(
+            "could not extract {}: {detail}",
+            source.display()
+        ));
+    }
+
+    let root = dir.join("squashfs-root");
+    if !root.is_dir() {
+        return Err(format!(
+            "{} did not create a squashfs-root directory",
+            source.display()
+        ));
+    }
+
+    let stem = source
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let desktop = find_bundled_desktop(&root)
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| parse_bundled_desktop(&text))
+        .unwrap_or_else(|| fallback_desktop(&stem));
+    let mut desktop = desktop;
+    if desktop.name.trim().is_empty() {
+        desktop.name = stem;
+    }
+    let name = desktop.name.clone();
+    let icon_source = find_bundled_icon(&root, &desktop).filter(|path| icon_extension(path).is_some());
+
+    Ok(LocalAppImageInstall {
+        name,
+        target: PathBuf::new(),
+        desktop,
+        icon_source,
+        source: source.to_path_buf(),
+        staged_image,
+        staging,
+    })
+}
+
+fn fallback_desktop(stem: &str) -> BundledDesktop {
+    BundledDesktop {
+        name: stem.to_owned(),
+        comment: None,
+        categories: None,
+        keywords: None,
+        startup_wm_class: None,
+        terminal: false,
+        no_display: false,
+        icon: None,
+        exec_args: Vec::new(),
+    }
+}
+
+fn cache_dir() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    home.join(".cache/app-manager/downloads")
+}
+
+fn sweep_stale_staging_in(cache: &Path) {
+    let Ok(entries) = std::fs::read_dir(cache) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with("staging-") {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+fn find_bundled_desktop(root: &Path) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    for dir in [root.to_path_buf(), root.join("usr/share/applications")] {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("desktop") {
+                candidates.push(path);
+            }
+        }
+    }
+    candidates.sort();
+
+    let mut best: Option<(u8, PathBuf)> = None;
+    for path in candidates {
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Some(desktop) = parse_bundled_desktop(&text) else {
+            continue;
+        };
+        let score = u8::from(!text.contains("X-AppImage-")) * 2 + u8::from(desktop.no_display);
+        if best.as_ref().is_none_or(|(best_score, _)| score < *best_score) {
+            best = Some((score, path));
+        }
+    }
+    best.map(|(_, path)| path)
+}
+
+fn find_bundled_icon(root: &Path, desktop: &BundledDesktop) -> Option<PathBuf> {
+    let dir_icon = root.join(".DirIcon");
+    if dir_icon.is_file() {
+        return Some(dir_icon);
+    }
+
+    for dir in [root.join("usr/share/icons"), root.join("usr/share/pixmaps")] {
+        if let Some(path) = largest_icon(&dir) {
+            return Some(path);
+        }
+    }
+
+    let wanted = desktop.icon.as_deref()?;
+    let wanted = Path::new(wanted)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if wanted.is_empty() {
+        return None;
+    }
+    for dir in [root.join("usr/share/icons"), root.join("usr/share/pixmaps")] {
+        if let Some(path) = find_icon_named(&dir, &wanted) {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn largest_icon(dir: &Path) -> Option<PathBuf> {
+    let mut best: Option<(u64, PathBuf)> = None;
+    collect_largest_icon(dir, &mut best);
+    best.map(|(_, path)| path)
+}
+
+fn collect_largest_icon(dir: &Path, best: &mut Option<(u64, PathBuf)>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_largest_icon(&path, best);
+        } else if icon_extension(&path).is_some() {
+            let size = entry.metadata().map(|metadata| metadata.len()).unwrap_or(0);
+            if best.as_ref().is_none_or(|(best_size, _)| size > *best_size) {
+                *best = Some((size, path));
+            }
+        }
+    }
+}
+
+fn find_icon_named(dir: &Path, wanted: &str) -> Option<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return None;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(found) = find_icon_named(&path, wanted) {
+                return Some(found);
+            }
+        } else {
+            let name = path.file_name().map(|name| name.to_string_lossy());
+            let stem = path.file_stem().map(|stem| stem.to_string_lossy());
+            if name.as_deref() == Some(wanted) || stem.as_deref() == Some(wanted) {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+fn icon_extension(path: &Path) -> Option<&'static str> {
+    if let Some(extension) = path.extension().and_then(|extension| extension.to_str()) {
+        let extension = extension.to_ascii_lowercase();
+        match extension.as_str() {
+            "png" => return Some("png"),
+            "svg" => return Some("svg"),
+            "xpm" => return Some("xpm"),
+            _ => {}
+        }
+    }
+
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if bytes.starts_with(b"/* XPM */") {
+        Some("xpm")
+    } else {
+        let start = bytes
+            .iter()
+            .position(|byte| !byte.is_ascii_whitespace())
+            .map(|index| &bytes[index..])
+            .unwrap_or(&[]);
+        if start.starts_with(b"<svg") || start.starts_with(b"<?xml") {
+            Some("svg")
+        } else {
+            None
+        }
+    }
+}
+
+pub fn sanitize_app_name(input: &str) -> Option<String> {
+    let mut name = String::new();
+    let mut separator = false;
+    for character in input.chars() {
+        let safe = character.is_alphanumeric() || matches!(character, '-' | '_' | '.');
+        if safe {
+            name.push(character);
+            separator = false;
+        } else if !separator && !name.is_empty() {
+            name.push('-');
+            separator = true;
+        }
+    }
+
+    let name: String = name
+        .trim_matches(|character| character == '-' || character == '.')
+        .chars()
+        .take(80)
+        .collect();
+    let name = name
+        .trim_matches(|character| character == '-' || character == '.')
+        .to_owned();
+    if name.is_empty() || name == "." || name == ".." {
+        None
+    } else {
+        Some(name)
+    }
+}
+
+fn stable_local_target(home: &Path, display_name: &str) -> PathBuf {
+    let name = sanitize_app_name(display_name).unwrap_or_else(|| "app".to_owned());
+    home.join("Applications").join(format!("{name}.AppImage"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -352,5 +695,171 @@ Exec=/path/AppRun %f %U %%
     fn quotes_each_exec_argument() {
         assert_eq!(quote_exec_arg("plain"), "\"plain\"");
         assert_eq!(quote_exec_arg("a b"), "\"a b\"");
+    }
+}
+
+#[cfg(test)]
+mod preparation_tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "appmgr-appimage-{label}-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn desktop(name: &str, extra: &str) -> String {
+        format!(
+            "[Desktop Entry]\nType=Application\nName={name}\nExec=/tmp/AppRun\n{extra}"
+        )
+    }
+
+    #[test]
+    fn finds_the_root_desktop_entry_first() {
+        let root = temp_dir("desktop-root");
+        let usr = root.join("usr/share/applications");
+        fs::create_dir_all(&usr).unwrap();
+        fs::write(root.join("root.desktop"), desktop("Root", "")).unwrap();
+        fs::write(usr.join("usr.desktop"), desktop("Usr", "")).unwrap();
+
+        assert_eq!(
+            find_bundled_desktop(&root),
+            Some(root.join("root.desktop"))
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn falls_back_to_usr_share_applications() {
+        let root = temp_dir("desktop-usr");
+        let usr = root.join("usr/share/applications");
+        fs::create_dir_all(&usr).unwrap();
+        fs::write(usr.join("usr.desktop"), desktop("Usr", "")).unwrap();
+
+        assert_eq!(
+            find_bundled_desktop(&root),
+            Some(usr.join("usr.desktop"))
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn prefers_x_appimage_metadata_then_visible_then_alphabetical() {
+        let root = temp_dir("desktop-choice");
+        fs::write(root.join("a.desktop"), desktop("Plain", "NoDisplay=true\n")).unwrap();
+        fs::write(
+            root.join("b.desktop"),
+            desktop("Tagged", "X-AppImage-Version=1.2.3\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            find_bundled_desktop(&root),
+            Some(root.join("b.desktop"))
+        );
+
+        fs::remove_file(root.join("b.desktop")).unwrap();
+        fs::write(root.join("b.desktop"), desktop("Visible", "")).unwrap();
+        assert_eq!(
+            find_bundled_desktop(&root),
+            Some(root.join("b.desktop"))
+        );
+
+        fs::write(root.join("0.desktop"), desktop("First", "")).unwrap();
+        assert_eq!(
+            find_bundled_desktop(&root),
+            Some(root.join("0.desktop"))
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn sanitizes_names_without_leaving_the_applications_directory() {
+        assert_eq!(sanitize_app_name("Aplicação Fixe"), Some("Aplicação-Fixe".to_owned()));
+        assert_eq!(sanitize_app_name("a/b\\c"), Some("a-b-c".to_owned()));
+        assert_eq!(sanitize_app_name("   "), None);
+        assert_eq!(sanitize_app_name("/"), None);
+        assert_eq!(sanitize_app_name(".."), None);
+        assert_eq!(sanitize_app_name("a\u{0}b"), Some("a-b".to_owned()));
+    }
+
+    #[test]
+    fn derives_the_target_from_the_display_name() {
+        let home = Path::new("/home/test");
+
+        assert_eq!(
+            stable_local_target(home, "Aplicação Fixe"),
+            Path::new("/home/test/Applications/Aplicação-Fixe.AppImage")
+        );
+        assert_eq!(
+            stable_local_target(home, ".."),
+            Path::new("/home/test/Applications/app.AppImage")
+        );
+    }
+
+    #[test]
+    fn inspects_a_prepared_appimage_without_touching_the_profile() {
+        let dir = temp_dir("inspect");
+        let fixture = dir.join("fixture");
+        fs::create_dir_all(&fixture).unwrap();
+        fs::write(fixture.join("app.desktop"), desktop("Aplicação Fixe", "")).unwrap();
+        fs::write(
+            fixture.join(".DirIcon"),
+            b"\x89PNG\r\n\x1a\nnot-a-real-png",
+        )
+        .unwrap();
+        let script = dir.join("Fake.AppImage");
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\ncp -R \"{}\"/. squashfs-root/\n",
+                fixture.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        let home = dir.join("home");
+        fs::create_dir_all(&home).unwrap();
+
+        let plan = inspect_local_appimage_in(&script, &home).unwrap();
+
+        assert_eq!(plan.name, "Aplicação Fixe");
+        assert_eq!(
+            plan.target,
+            home.join("Applications/Aplicação-Fixe.AppImage")
+        );
+        assert_eq!(plan.desktop.exec_args, Vec::<String>::new());
+        let icon = plan.icon_source.as_deref().expect("ícone .DirIcon");
+        assert_eq!(icon.file_name().unwrap(), ".DirIcon");
+        assert_eq!(icon_extension(icon), Some("png"));
+        assert!(!home.join("Applications").exists());
+        assert!(!home.join(".local").exists());
+
+        drop(plan);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rejects_a_file_that_is_not_an_appimage_before_staging() {
+        let dir = temp_dir("invalid");
+        let source = dir.join("notes.txt");
+        fs::write(&source, "not an AppImage").unwrap();
+        let home = dir.join("home");
+        fs::create_dir_all(&home).unwrap();
+
+        let error = inspect_local_appimage_in(&source, &home).unwrap_err();
+
+        assert!(error.contains("AppImage"), "{error}");
+        assert!(!home.join(".cache").exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 }
